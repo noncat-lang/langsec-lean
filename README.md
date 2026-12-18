@@ -74,5 +74,6 @@ function. It reads `{"input": "..."}` lines on stdin and answers each with
 stdout. See `tests/difftest/` for adapters, and `LangSec/Check/DiffTest.lean`
 for the options (`--count`, `--seed`, `--max-mismatches`).
 
-Lean version: see `lean-toolchain`. No Mathlib, no Batteries; the only
-dependency is `plausible`, for random counterexample search.
+Lean version: see `lean-toolchain`. No dependencies beyond Lean itself: no
+Mathlib, no Batteries. Random inputs for the differential test come from a small
+generator of our own (`LangSec/DiffTest.lean`).
