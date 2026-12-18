@@ -57,11 +57,13 @@ rev = "main"   # better: pin a commit
 `lake exe check` and `lake exe difftest` then work from that project.
 `tests/consumer/` is such a project, with Python, Java and TypeScript code that
 builds SQL, Java code that builds HTML with `+` (with a hand-written escaper, and
-with the OWASP Java Encoder), and their models; `scripts/test-consumer.sh` runs it in CI. It uses a path
-dependency; `scripts/test-git-consumer.sh [REV]` also checks the real thing: a
-fresh project that requires LangSec by git URL at a pushed commit (CI passes
-the commit under test), builds a SQL, a shell and an HTML site against it, and
-runs `lake exe check` and `lake exe difftest` there.
+with the OWASP Java Encoder), and their models; `scripts/test-consumer.sh` runs it
+in CI. `scripts/test-spring.sh` adds a Spring Boot app (`tests/consumer/spring`)
+and sends it real requests: the counterexamples inject, the proved sites keep
+their structure. Both use a path dependency; `scripts/test-git-consumer.sh [REV]`
+also checks the real thing: a fresh project that requires LangSec by git URL at a
+pushed commit (CI passes the commit under test), builds a SQL, a shell and an HTML
+site against it, and runs `lake exe check` and `lake exe difftest` there.
 
 ## Checking a program's query sites
 
