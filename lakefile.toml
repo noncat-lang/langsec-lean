@@ -1,0 +1,22 @@
+name = "langsec"
+version = "0.1.0"
+defaultTargets = ["LangSec", "check", "axiom-audit"]
+
+[[require]]
+name = "plausible"
+git = "https://github.com/leanprover-community/plausible"
+rev = "v4.37.0"
+
+[[lean_lib]]
+name = "LangSec"
+
+# Reports, for each query site, whether it is proved safe or has a counterexample.
+[[lean_exe]]
+name = "check"
+root = "LangSec.Check.Main"
+
+# Fails if any declaration in `LangSec` depends on `sorry` or a non-standard axiom.
+[[lean_exe]]
+name = "axiom-audit"
+root = "LangSec.AxiomAudit"
+supportInterpreter = true
