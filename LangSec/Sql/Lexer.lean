@@ -24,7 +24,8 @@ the model cannot lex is "not checkable", never "safe". Rejected on purpose:
 * MySQL executable comments and optimizer hints (`/*! ... */`, `/*+ ... */`);
 * MySQL `--` at the very end of the input;
 * a number directly followed by an identifier character (`1abc`, `0x1F`);
-* control characters outside strings and comments, and NUL anywhere in PostgreSQL.
+* control characters outside strings and comments, NUL anywhere in PostgreSQL,
+  and NUL in MySQL comments (MySQL's parser stops there).
 
 ## Simplifications
 
@@ -295,7 +296,10 @@ def step (d : Dialect) (m : Mode) (c : Char) : Except LexError (List Token × Mo
     else emitThen [.op '-'] (stepStart d c)
   | .dashDash =>
     -- MySQL: `--` starts a comment only if followed by whitespace or a control character.
-    if c.toNat < 32 || c == ' ' then .ok ([], .lineComment)
+    -- A newline right after `--` is that character and also ends the comment.
+    if c == '\n' then .ok ([.comment], .start)
+    else if c == '\x00' then .error (.unexpectedChar c)
+    else if c.toNat < 32 || c == ' ' then .ok ([], .lineComment)
     else emitThen [.op '-', .op '-'] (stepStart d c)
   | .slash =>
     if c == '*' then
@@ -304,19 +308,24 @@ def step (d : Dialect) (m : Mode) (c : Char) : Except LexError (List Token × Mo
       | .mysql => .ok ([], .blockFirst)
     else emitThen [.op '/'] (stepStart d c)
   | .lineComment =>
-    if c == '\n' || (c == '\r' && d == .postgres) then .ok ([.comment], .start)
+    if c == '\x00' then .error (.unexpectedChar c)
+    else if c == '\n' || (c == '\r' && d == .postgres) then .ok ([.comment], .start)
     else .ok ([], .lineComment)
   | .blockFirst =>
-    if c == '!' || c == '+' then .error (.unsupported "executable comment or optimizer hint")
+    if c == '\x00' then .error (.unexpectedChar c)
+    else if c == '!' || c == '+' then .error (.unsupported "executable comment or optimizer hint")
     else .ok ([], stepBlock d 1 c)
-  | .block depth => .ok ([], stepBlock d depth c)
+  | .block depth =>
+    if c == '\x00' then .error (.unexpectedChar c) else .ok ([], stepBlock d depth c)
   | .blockStar depth =>
-    if c == '/' then
+    if c == '\x00' then .error (.unexpectedChar c)
+    else if c == '/' then
       if depth ≤ 1 then .ok ([.comment], .start)
       else .ok ([], .block (depth - 1))
     else .ok ([], stepBlock d depth c)
   | .blockSlash depth =>
-    if c == '*' then .ok ([], .block (depth + 1))
+    if c == '\x00' then .error (.unexpectedChar c)
+    else if c == '*' then .ok ([], .block (depth + 1))
     else .ok ([], stepBlock d depth c)
   | .dollar =>
     if isDigit c then .ok ([], .param [c, '$'])

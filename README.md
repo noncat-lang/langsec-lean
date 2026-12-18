@@ -28,7 +28,9 @@ Status:
 - done: the agent skill `.claude/skills/verify-injection/` and demos in
   Python, Java and TypeScript (`examples/`, see `examples/README.md`);
 - done: an integration test that uses LangSec as a dependency from another
-  Lake project (`tests/consumer/`).
+  Lake project (`tests/consumer/`);
+- done: a comparison of the lexer model with real PostgreSQL and MySQL servers
+  (`lake exe db-cases`, `scripts/test-databases.sh`, run in CI).
 
 ## Build
 
@@ -91,6 +93,24 @@ function. It reads `{"input": "..."}` lines on stdin and answers each with
 `{"output": "..."}` (an encoder) or `{"accept": true|false}` (a validator) on
 stdout. See `tests/difftest/` for adapters, and `LangSec/Check/DiffTest.lean`
 for the options (`--count`, `--seed`, `--max-mismatches`).
+
+## Testing the lexer model against real databases
+
+The proofs are about the lexer model, so the model must match the database.
+`scripts/test-databases.sh` generates queries with `lake exe db-cases`, lets the
+model predict each result (a string literal's content, a number, or `1` after
+a comment), and checks that PostgreSQL and MySQL return exactly that. CI runs it
+against PostgreSQL 17 and MySQL 8.4. Locally, for example:
+
+```sh
+docker run -d -e POSTGRES_PASSWORD=pw -p 5432:5432 postgres:17
+docker run -d -e MYSQL_ROOT_PASSWORD=pw -p 3306:3306 mysql:8.4
+pip install "psycopg[binary]" pymysql
+PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=pw MYSQL_PASSWORD=pw scripts/test-databases.sh
+```
+
+The model may reject queries the database accepts (it fails closed); those are
+counted, not compared.
 
 Lean version: see `lean-toolchain`. No dependencies beyond Lean itself: no
 Mathlib, no Batteries. Random inputs for the differential test come from a small

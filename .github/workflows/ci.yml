@@ -7,6 +7,23 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: langsec
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: langsec
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -plangsec"
+          --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: leanprover/lean-action@v1
@@ -20,6 +37,17 @@ jobs:
         run: scripts/test-check.sh
       - name: Test lake exe difftest
         run: scripts/test-difftest.sh
+      - name: Lexer model against PostgreSQL 17 and MySQL 8.4
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: langsec
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_USER: root
+          MYSQL_PASSWORD: langsec
+        run: |
+          python3 -m pip install --quiet "psycopg[binary]" pymysql
+          scripts/test-databases.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

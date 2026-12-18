@@ -1,6 +1,6 @@
 name = "langsec"
 version = "0.1.0"
-defaultTargets = ["LangSec", "LangSecTest", "Demo", "check", "difftest", "axiom-audit"]
+defaultTargets = ["LangSec", "LangSecTest", "Demo", "check", "difftest", "axiom-audit", "db-cases"]
 
 [[lean_lib]]
 name = "LangSec"
@@ -36,3 +36,9 @@ supportInterpreter = true
 name = "axiom-audit"
 root = "LangSec.AxiomAudit"
 supportInterpreter = true
+
+# Writes test cases that compare the lexer model with real databases; see
+# scripts/test-databases.sh.
+[[lean_exe]]
+name = "db-cases"
+root = "LangSec.Check.DbCases"

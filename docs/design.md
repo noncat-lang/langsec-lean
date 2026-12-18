@@ -99,9 +99,15 @@ by the agent in the target language and proved via their Lean model.
 
 - That the agent translated the code correctly. Mitigated, not proved, by the
   differential test.
-- That the Lean lexer model matches the real database. In v1 this is checked
-  only by tests taken from the documentation and by review. Comparison against
-  a real PostgreSQL or MySQL instance is deferred.
+- That the Lean lexer model matches the real database. Checked by tests taken
+  from the documentation, by review, and in CI against PostgreSQL 17 and MySQL
+  8.4 (`lake exe db-cases`, `scripts/test-databases.sh`): string literals
+  (random bodies, escape sequences, and values written by the proved
+  encoders), numbers, and comments must give exactly the value the model
+  predicts. Other server versions and settings are not tested; the test asserts
+  the settings the model assumes (`standard_conforming_strings = on`; no
+  `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES`). The comparison found one model bug,
+  now fixed: in MySQL a newline right after `--` ends the comment at once.
 - That the connection uses UTF-8.
 - That parameterised queries are safe in the database driver.
 - Strings with lone surrogates.
