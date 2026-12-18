@@ -4,7 +4,10 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Adapter for {@code lake exe difftest}: usage: java -cp BUILD_DIR Adapter escapeMysql | isOrderId
+ * Adapter for {@code lake exe difftest}: usage: java -cp BUILD_DIR Adapter FUNCTION
+ *
+ * <p>FUNCTION is escapeMysql, isOrderId, escapeHtml or escapeText; or bio or status, which
+ * render that ProfilePage method's HTML for the value
  */
 public final class Adapter {
   private Adapter() {}
@@ -21,6 +24,13 @@ public final class Adapter {
         case "escapeMysql" ->
             out.println("{\"output\": " + jsonString(OrderRepository.escapeMysql(value)) + "}");
         case "isOrderId" -> out.println("{\"accept\": " + OrderRepository.isOrderId(value) + "}");
+        case "escapeHtml" ->
+            out.println("{\"output\": " + jsonString(ProfilePage.escapeHtml(value)) + "}");
+        case "escapeText" ->
+            out.println("{\"output\": " + jsonString(ProfilePage.escapeText(value)) + "}");
+        case "bio" -> out.println("{\"output\": " + jsonString(ProfilePage.bio(value)) + "}");
+        case "status" ->
+            out.println("{\"output\": " + jsonString(ProfilePage.status(value)) + "}");
         default -> throw new IllegalArgumentException("unknown function: " + function);
       }
       out.flush();
