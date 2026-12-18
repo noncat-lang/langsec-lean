@@ -10,8 +10,9 @@ import LangSec.Check.Eval
 lake exe check [--json] Module...
 ```
 
-Finds every declaration of type `LangSec.SiteSpec` defined in the given modules
-(which must be built first) and reports, for each site:
+Finds every declaration of type `LangSec.SiteSpec` (SQL), `LangSec.Shell.SiteSpec`
+or `LangSec.Html.SiteSpec` defined in the given modules (which must be built
+first) and reports, for each site:
 
 * `PROVED`: `SiteSpec.verdict` is `proved`, which by `SiteSpec.verdict_sound`
   means syntactic confinement for every value the guards let through;
@@ -109,9 +110,67 @@ def report (decl : Name) (s : SiteSpec) (forbidden : Array Name) : Report :=
         details := [reason]
         fields := [("reason", Json.str reason)] }
 
+def coreTokensText (G : Core.Lang) (toks : List G.L.Tok) : String :=
+  " ".intercalate (toks.map G.tokText)
+
+def coreOutcomeText (G : Core.Lang) : Except G.L.Err (List G.L.Tok) → String
+  | .ok toks => coreTokensText G toks
+  | .error e => s!"lexer error: {G.errText e}"
+
+/-- The report for a site of a generic language (shell, HTML). -/
+def reportCore (G : Core.Lang) (decl : Name) (s : Core.Spec G) (forbidden : Array Name) :
+    Report :=
+  let base : Report :=
+    { decl, name := s.name, dialect := G.name, status := "", details := [], fields := [] }
+  if !forbidden.isEmpty then
+    let axs := forbidden.toList.map toString
+    { base with
+      status := "rejected"
+      details := [s!"depends on: {", ".intercalate axs}"]
+      fields := [("axioms", Json.arr (axs.map Json.str).toArray)] }
+  else
+    match s.verdict with
+    | .proved skel =>
+      { base with
+        status := "proved"
+        details := [s!"tokens: {coreTokensText G (Core.fill skel (s.holes.map fun _ => "<value>".toList))}"] }
+    | .counterexample cx =>
+      { base with
+        status := "counterexample"
+        details := [s!"hole:     {cx.hole}", s!"value:    {repr (str cx.value)}",
+          s!"text:     {str cx.query}", s!"lexes to: {coreOutcomeText G cx.outcome}",
+          s!"expected: {coreTokensText G cx.expected}"]
+        fields := [("hole", Json.num cx.hole), ("value", Json.str (str cx.value)),
+          ("query", Json.str (str cx.query)), ("lexesTo", Json.str (coreOutcomeText G cx.outcome)),
+          ("expected", Json.str (coreTokensText G cx.expected))] }
+    | .notProved reason =>
+      { base with
+        status := "not-proved"
+        details := [reason]
+        fields := [("reason", Json.str reason)] }
+
+/-- The kinds of site specifications `check` knows. -/
+inductive Kind where
+  | sql
+  | shell
+
+def kinds : List Kind := [.sql, .shell]
+
+def Kind.typeName : Kind → Name
+  | .sql => ``SiteSpec
+  | .shell => ``Shell.SiteSpec
+
+def Kind.report (env : Environment) (decl : Name) (forbidden : Array Name) :
+    Kind → Except String Report
+  | .sql => (evalSpec env decl).map fun spec => Check.report decl spec forbidden
+  | .shell =>
+    (evalAs (Core.Spec Shell.lang) env decl).map fun spec =>
+      reportCore Shell.lang decl spec forbidden
+
 def usage : String :=
   "usage: lake exe check [--json] Module...\n" ++
-  "Checks every LangSec.SiteSpec defined in the given (built) modules."
+  "Checks every site specification (LangSec.SiteSpec, LangSec.Shell.SiteSpec,\n" ++
+  "LangSec.Html.SiteSpec) defined in the given (built) modules."
 
 def run (args : List String) : IO UInt32 := do
   let json := args.contains "--json"
@@ -121,22 +180,21 @@ def run (args : List String) : IO UInt32 := do
     return 2
   initSearchPath (← findSysroot)
   let env ← importModules (mods.map fun m => { module := m }).toArray {}
-  let specType := mkConst ``SiteSpec
-  let mut decls : Array Name := #[]
+  let mut decls : Array (Name × Kind) := #[]
   for (declName, info) in env.constants.toList do
     let some modIdx := env.getModuleIdxFor? declName | continue
     unless mods.contains env.header.moduleNames[modIdx.toNat]! do continue
     if declName.isInternal then continue
-    if info.type == specType then decls := decls.push declName
-  decls := decls.qsort (·.toString < ·.toString)
+    if let some k := kinds.find? (fun k => info.type == mkConst k.typeName) then decls := decls.push (declName, k)
+  decls := decls.qsort (·.1.toString < ·.1.toString)
   if decls.isEmpty then
-    IO.eprintln s!"check: no LangSec.SiteSpec found in {mods}"
+    IO.eprintln s!"check: no site specification found in {mods}"
     return 2
   let mut reports : Array Report := #[]
-  for decl in decls do
+  for (decl, kind) in decls do
     let forbidden ← forbiddenAxioms env decl
-    match evalSpec env decl with
-    | .ok spec => reports := reports.push (report decl spec forbidden)
+    match kind.report env decl forbidden with
+    | .ok r => reports := reports.push r
     | .error e =>
       reports := reports.push
         { decl, name := decl.toString, dialect := "", status := "not-proved",

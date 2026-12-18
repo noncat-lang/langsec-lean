@@ -1,4 +1,5 @@
 import LangSec.Spec
+import LangSec.Core.Spec
 
 /-!
 # Differential test: inputs and the model side
@@ -108,5 +109,12 @@ def modelAnswer {d : Dialect} (g : HoleGuard d) (v : List Char) : Answer :=
   match g.toGuard with
   | .str _ enc => .output (enc v)
   | .num accept => .accept (accept v)
+
+/-- The model's answer for an input to a hole of a generic site (shell, HTML). -/
+def coreModelAnswer {G : LangSec.Core.Lang} (g : LangSec.Core.Guard G) (v : List Char) : Answer :=
+  match g with
+  | .charset allowed => .accept (!v.isEmpty && v.all (· ∈ allowed))
+  | .validator _ accept _ => .accept (accept v)
+  | g => .output (g.encode v)
 
 end LangSec.DiffTest

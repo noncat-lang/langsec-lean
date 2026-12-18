@@ -48,6 +48,8 @@ jobs:
         run: |
           python3 -m pip install --quiet "psycopg[binary]" pymysql
           scripts/test-databases.sh
+      - name: Shell model against dash and bash
+        run: scripts/test-shells.sh dash bash
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
