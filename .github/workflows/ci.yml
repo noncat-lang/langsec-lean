@@ -29,3 +29,5 @@ jobs:
           node-version: "22"
       - name: Demos
         run: scripts/test-demos.sh
+      - name: Integration test (LangSec as a dependency)
+        run: scripts/test-consumer.sh

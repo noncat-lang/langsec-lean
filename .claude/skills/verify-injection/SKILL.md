@@ -29,8 +29,27 @@ driver keeps the value out of the query text. Note them as safe by assumption.
 
 ## 2. Write the model
 
-Put the specifications in a Lean module (in this repo, see
-`examples/lean/Demo/` for complete examples). One `SiteSpec` per site:
+If the project has no Lean setup yet, add a small Lake project next to the code
+(for example in `langsec/`), with the same `lean-toolchain` as LangSec and this
+`lakefile.toml`:
+
+```toml
+name = "model"
+defaultTargets = ["Model"]
+
+[[require]]
+name = "langsec"
+git = "https://github.com/noncat-lang/langsec-lean"
+rev = "main"   # better: pin a commit
+
+[[lean_lib]]
+name = "Model"
+```
+
+Run `lake update` once, then put the specifications in modules of `Model`.
+`tests/consumer/` in the LangSec repository is a complete example for Python,
+Java and TypeScript code, and `examples/lean/Demo/` has more. One `SiteSpec` per
+site:
 
 ```lean
 import LangSec

@@ -26,7 +26,9 @@ Status:
 - done: `lake exe difftest` (`LangSec/Check/DiffTest.lean`), which compares a
   hole's real encoder or validator with its Lean model;
 - done: the agent skill `.claude/skills/verify-injection/` and demos in
-  Python, Java and TypeScript (`examples/`, see `examples/README.md`).
+  Python, Java and TypeScript (`examples/`, see `examples/README.md`);
+- done: an integration test that uses LangSec as a dependency from another
+  Lake project (`tests/consumer/`).
 
 ## Build
 
@@ -34,6 +36,22 @@ Status:
 lake build --wfail       # builds and runs the tests; warnings (including `sorry`) fail the build
 lake exe axiom-audit     # fails if any LangSec declaration uses sorry or a non-standard axiom
 ```
+
+## Using LangSec from another project
+
+Add it as a dependency in the project's `lakefile.toml`, with the same
+`lean-toolchain` as this repository:
+
+```toml
+[[require]]
+name = "langsec"
+git = "https://github.com/noncat-lang/langsec-lean"
+rev = "main"   # better: pin a commit
+```
+
+`lake exe check` and `lake exe difftest` then work from that project.
+`tests/consumer/` is such a project, with Python, Java and TypeScript code and
+their models; `scripts/test-consumer.sh` runs it in CI.
 
 ## Checking a program's query sites
 
