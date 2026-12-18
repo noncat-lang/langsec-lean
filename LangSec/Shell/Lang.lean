@@ -115,7 +115,7 @@ def context : Context lexer where
   sEq := inferInstance
   F := Unit
   toMode s _ acc := .word false s acc
-  tok _ acc := .word acc
+  tok _ _ acc := .word acc
   sub := sub
   sub_ok h _ acc := step_word_of_sub h acc
   leave := leave

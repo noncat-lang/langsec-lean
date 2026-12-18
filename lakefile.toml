@@ -1,6 +1,6 @@
 name = "langsec"
 version = "0.1.0"
-defaultTargets = ["LangSec", "LangSecTest", "Demo", "check", "difftest", "axiom-audit", "db-cases", "shell-cases"]
+defaultTargets = ["LangSec", "LangSecTest", "Demo", "check", "difftest", "axiom-audit", "db-cases", "shell-cases", "html-cases"]
 
 [[lean_lib]]
 name = "LangSec"
@@ -48,3 +48,9 @@ root = "LangSec.Check.DbCases"
 [[lean_exe]]
 name = "shell-cases"
 root = "LangSec.Check.ShellCases"
+
+# Writes test cases that compare the HTML model with html5lib; see
+# scripts/test-html.sh.
+[[lean_exe]]
+name = "html-cases"
+root = "LangSec.Check.HtmlCases"

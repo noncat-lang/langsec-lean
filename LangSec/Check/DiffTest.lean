@@ -94,6 +94,9 @@ def run (args : List String) : IO UInt32 := do
     else if info.type == mkConst ``Shell.SiteSpec then
       (evalAs (Core.Spec Shell.lang) env o.decl).map fun spec =>
         (spec.name, spec.holes[o.hole]?.map fun (g, _) => coreModelAnswer g)
+    else if info.type == mkConst ``Html.SiteSpec then
+      (evalAs (Core.Spec Html.lang) env o.decl).map fun spec =>
+        (spec.name, spec.holes[o.hole]?.map fun (g, _) => coreModelAnswer g)
     else .error "not a site specification"
   let (name, model) ← match site with
     | .ok r => pure r

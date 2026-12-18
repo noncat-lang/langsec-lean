@@ -153,12 +153,14 @@ def reportCore (G : Core.Lang) (decl : Name) (s : Core.Spec G) (forbidden : Arra
 inductive Kind where
   | sql
   | shell
+  | html
 
-def kinds : List Kind := [.sql, .shell]
+def kinds : List Kind := [.sql, .shell, .html]
 
 def Kind.typeName : Kind → Name
   | .sql => ``SiteSpec
   | .shell => ``Shell.SiteSpec
+  | .html => ``Html.SiteSpec
 
 def Kind.report (env : Environment) (decl : Name) (forbidden : Array Name) :
     Kind → Except String Report
@@ -166,6 +168,9 @@ def Kind.report (env : Environment) (decl : Name) (forbidden : Array Name) :
   | .shell =>
     (evalAs (Core.Spec Shell.lang) env decl).map fun spec =>
       reportCore Shell.lang decl spec forbidden
+  | .html =>
+    (evalAs (Core.Spec Html.lang) env decl).map fun spec =>
+      reportCore Html.lang decl spec forbidden
 
 def usage : String :=
   "usage: lake exe check [--json] Module...\n" ++

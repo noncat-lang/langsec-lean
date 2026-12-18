@@ -50,6 +50,10 @@ jobs:
           scripts/test-databases.sh
       - name: Shell model against dash and bash
         run: scripts/test-shells.sh dash bash
+      - name: HTML model against html5lib
+        run: |
+          python3 -m pip install --quiet html5lib
+          scripts/test-html.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

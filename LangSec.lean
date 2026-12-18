@@ -12,3 +12,5 @@ import LangSec.DiffTest
 import LangSec.Core.Spec
 import LangSec.Shell.Encoders
 import LangSec.Examples.ShellSpecs
+import LangSec.Html.Encoders
+import LangSec.Examples.HtmlSpecs

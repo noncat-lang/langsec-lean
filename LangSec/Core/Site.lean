@@ -42,10 +42,11 @@ def Site.render (s : Site) (vals : List (List Char)) : List Char :=
   s.pre ++ renderRest s.holes vals
 
 /-- A token of the skeleton: a constant token, or the token that holds a hole's value,
-with the hole's sub-mode, frame, and the constant content around the value. -/
+with the hole's sub-mode, the sub-mode where the token ends, the frame, and the constant
+content around the value. -/
 inductive SkelTok where
   | tok (t : L.Tok)
-  | hole (s0 : C.S) (f : C.F) (pre post : List Char)
+  | hole (s0 sEnd : C.S) (f : C.F) (pre post : List Char)
 
 variable {C}
 
@@ -53,7 +54,7 @@ variable {C}
 def fill : List (SkelTok C) → List (List Char) → List L.Tok
   | [], _ => []
   | .tok t :: s, vs => t :: fill s vs
-  | .hole _ f pre post :: s, v :: vs => C.tok f (pre ++ v ++ post) :: fill s vs
+  | .hole _ sEnd f pre post :: s, v :: vs => C.tok sEnd f (pre ++ v ++ post) :: fill s vs
   | .hole .. :: s, [] => fill s []
 
 /-- The sub-modes of the holes, in order. -/
@@ -113,20 +114,22 @@ def analyzeRest (i : Nat) (m : L.Mode) :
     | .error msg => .error (.holeContext i msg)
     | .ok (s0, f, A) =>
       match C.walk (C.after s0) part [] with
-      | .atEnd _ out =>
-        if rest = [] then .ok [.hole s0 f A.reverse out.reverse]
+      | .atEnd sEnd out =>
+        if rest = [] then .ok [.hole s0 sEnd f A.reverse out.reverse]
         else .error (.afterHole i "the next hole follows in the same token (one hole per token)")
       | .inside _ =>
         .error (.afterHole i "the token is not closed before the next hole or the end (one hole per token)")
       | .fail => .error (.afterHole i "the text after the hole cannot be lexed inside the token")
-      | .left out (.consume k) _ cs =>
+      | .left sEnd out (.consume k) _ cs =>
         match run L ⟨[], k f⟩ cs with
         | .error x => .error (.lex x)
-        | .ok st => continueWith (.hole s0 f A.reverse out.reverse) st (analyzeRest (i + 1) st.mode rest)
-      | .left out (.reprocess k) c cs =>
+        | .ok st =>
+          continueWith (.hole s0 sEnd f A.reverse out.reverse) st (analyzeRest (i + 1) st.mode rest)
+      | .left sEnd out (.reprocess k) c cs =>
         match run L ⟨[], k f⟩ (c :: cs) with
         | .error x => .error (.lex x)
-        | .ok st => continueWith (.hole s0 f A.reverse out.reverse) st (analyzeRest (i + 1) st.mode rest)
+        | .ok st =>
+          continueWith (.hole s0 sEnd f A.reverse out.reverse) st (analyzeRest (i + 1) st.mode rest)
 
 /-- Analyse a site. -/
 def analyze (s : Site) : Except (SiteError (L := L)) (List (SkelTok C)) :=
@@ -143,17 +146,17 @@ variable {C}
 
 /-- The step after the hole's token: the rest of the template from the lexer state after
 the constant tokens that follow the token. -/
-theorem continue_sound {s0 : C.S} {f : C.F} {pre post : List Char} {st : L.State}
+theorem continue_sound {s0 sEnd : C.S} {f : C.F} {pre post : List Char} {st : L.State}
     {rest : List ((List Char → List Char) × List Char)} {S' : List (SkelTok C)}
     {v : List Char} {vs : List (List Char)} (T : List L.Tok)
     (ih : ∀ T : List L.Tok,
       (match run L ⟨T, st.mode⟩ (renderRest rest vs) with
         | .ok s => finishState L s
         | .error e => .error e) = .ok (T.reverse ++ fill S' vs)) :
-    (match run L ⟨st.toks ++ C.tok f (pre ++ v ++ post) :: T, st.mode⟩ (renderRest rest vs) with
+    (match run L ⟨st.toks ++ C.tok sEnd f (pre ++ v ++ post) :: T, st.mode⟩ (renderRest rest vs) with
       | .ok s => finishState L s
       | .error e => .error e) =
-      .ok (T.reverse ++ fill (.hole s0 f pre post :: st.toks.reverse.map .tok ++ S') (v :: vs)) := by
+      .ok (T.reverse ++ fill (.hole s0 sEnd f pre post :: st.toks.reverse.map .tok ++ S') (v :: vs)) := by
   rw [ih]
   simp [fill]
   rw [← List.map_reverse, fill_tokens]
@@ -188,10 +191,10 @@ theorem analyzeRest_sound :
       have hm := C.recognize_ok hrec
       subst hm
       -- The hole's token is first in `S`, so its sub-mode is the first in `holeModes S`.
-      have hfirst : ∀ (pre post : List Char) (S' : List (SkelTok C)),
-          S = .hole s0 f pre post :: S' →
+      have hfirst : ∀ (sEnd : C.S) (pre post : List Char) (S' : List (SkelTok C)),
+          S = .hole s0 sEnd f pre post :: S' →
           ∃ v vs', vs = v :: vs' ∧ C.EncOk s0 enc v ∧ HolesOk C (holeModes S') hs vs' := by
-        intro pre post S' hS
+        intro sEnd pre post S' hS
         subst hS
         match vs, hg with
         | v :: vs', ⟨hv, hrest⟩ => exact ⟨v, vs', rfl, hv, hrest⟩
@@ -202,7 +205,7 @@ theorem analyzeRest_sound :
         · rename_i hrest
           subst hrest
           simp only [Except.ok.injEq] at h
-          obtain ⟨v, vs', rfl, hv, hrest⟩ := hfirst _ _ [] h.symm
+          obtain ⟨v, vs', rfl, hv, hrest⟩ := hfirst _ _ _ [] h.symm
           subst h
           match vs', hrest with
           | [], _ =>
@@ -218,7 +221,7 @@ theorem analyzeRest_sound :
       · contradiction
       · contradiction
       -- The token ends, and the character that ends it is consumed.
-      · rename_i out k c cs hw
+      · rename_i sEnd out k c cs hw
         split at h
         · contradiction
         · rename_i st hst
@@ -226,7 +229,7 @@ theorem analyzeRest_sound :
           split at h
           · rename_i S' hS'
             simp only [Except.ok.injEq] at h
-            obtain ⟨v, vs', rfl, hv, hrest⟩ := hfirst _ _ _ h.symm
+            obtain ⟨v, vs', rfl, hv, hrest⟩ := hfirst _ _ _ _ h.symm
             subst h
             simp only [List.append_eq, holeModes_tokens] at hrest
             simp only [renderRest]
@@ -240,7 +243,7 @@ theorem analyzeRest_sound :
             exact continue_sound T (analyzeRest_sound hs (i + 1) st.mode S' vs' hS' hrest)
           · contradiction
       -- The token ends before the character, which is lexed again.
-      · rename_i out k c cs hw
+      · rename_i sEnd out k c cs hw
         split at h
         · contradiction
         · rename_i st hst
@@ -248,7 +251,7 @@ theorem analyzeRest_sound :
           split at h
           · rename_i S' hS'
             simp only [Except.ok.injEq] at h
-            obtain ⟨v, vs', rfl, hv, hrest⟩ := hfirst _ _ _ h.symm
+            obtain ⟨v, vs', rfl, hv, hrest⟩ := hfirst _ _ _ _ h.symm
             subst h
             simp only [List.append_eq, holeModes_tokens] at hrest
             simp only [renderRest]

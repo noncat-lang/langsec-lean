@@ -56,19 +56,20 @@ structure Context (L : Lexer) where
   sEq : DecidableEq S
   F : Type
   toMode : S → F → List Char → L.Mode
-  tok : F → List Char → L.Tok
+  /-- The token the content becomes when it ends in sub-mode `s`. -/
+  tok : S → F → List Char → L.Tok
   sub : S → Char → Option (S × List Char)
   sub_ok : ∀ {s c s' δ}, sub s c = some (s', δ) → ∀ f acc,
     L.step (toMode s f acc) c = .ok ([], toMode s' f (δ ++ acc))
   leave : S → Char → Option (Leave L F)
   leave_consume : ∀ {s c k}, leave s c = some (.consume k) → ∀ f acc,
-    L.step (toMode s f acc) c = .ok ([tok f acc.reverse], k f)
+    L.step (toMode s f acc) c = .ok ([tok s f acc.reverse], k f)
   leave_reprocess : ∀ {s c k}, leave s c = some (.reprocess k) → ∀ f acc,
-    L.step (toMode s f acc) c = emitThen [tok f acc.reverse] (L.step (k f) c)
+    L.step (toMode s f acc) c = emitThen [tok s f acc.reverse] (L.step (k f) c)
   /-- Sub-modes in which the input may end: the content becomes a token. -/
   final : S → Bool
   final_ok : ∀ {s}, final s = true → ∀ f acc,
-    L.finish (toMode s f acc) = .ok [tok f acc.reverse]
+    L.finish (toMode s f acc) = .ok [tok s f acc.reverse]
   /-- Whether a mode is a place for a value, and if so its sub-mode, frame and content.
   The error explains why not. -/
   recognize : L.Mode → Except String (S × F × List Char)
@@ -149,8 +150,8 @@ inductive WalkResult where
   | atEnd (s : C.S) (out : List Char)
   /-- The text ends inside the token, in a sub-mode where the input may not end. -/
   | inside (out : List Char)
-  /-- The token ends at `c`; `cs` follows. -/
-  | left (out : List Char) (l : Leave L C.F) (c : Char) (cs : List Char)
+  /-- The token ends at `c`, in sub-mode `s`; `cs` follows. -/
+  | left (s : C.S) (out : List Char) (l : Leave L C.F) (c : Char) (cs : List Char)
   /-- The text cannot be lexed inside the token. -/
   | fail
 
@@ -160,7 +161,7 @@ def walk : C.S → List Char → List Char → C.WalkResult
   | s, [], out => if C.final s then .atEnd s out else .inside out
   | s, c :: cs, out =>
     match C.leave s c with
-    | some l => .left out l c cs
+    | some l => .left s out l c cs
     | none =>
       match C.sub s c with
       | none => .fail
@@ -198,26 +199,26 @@ theorem walk_atEnd :
         exact (ih h).2 T f A
 
 theorem walk_left :
-    ∀ {P : List Char} {s : C.S} {acc out : List Char} {l : Leave L C.F} {c : Char}
+    ∀ {P : List Char} {s s' : C.S} {acc out : List Char} {l : Leave L C.F} {c : Char}
       {cs : List Char},
-    C.walk s P acc = .left out l c cs → ∀ (T : List L.Tok) (f : C.F) (A : List Char),
+    C.walk s P acc = .left s' out l c cs → ∀ (T : List L.Tok) (f : C.F) (A : List Char),
     run L ⟨T, C.toMode s f (acc ++ A)⟩ P =
       match l with
-      | .consume k => run L ⟨C.tok f (out ++ A).reverse :: T, k f⟩ cs
-      | .reprocess k => run L ⟨C.tok f (out ++ A).reverse :: T, k f⟩ (c :: cs) := by
+      | .consume k => run L ⟨C.tok s' f (out ++ A).reverse :: T, k f⟩ cs
+      | .reprocess k => run L ⟨C.tok s' f (out ++ A).reverse :: T, k f⟩ (c :: cs) := by
   intro P
   induction P with
   | nil =>
-    intro s acc out l c cs h
+    intro s s' acc out l c cs h
     simp only [walk] at h
     split at h <;> contradiction
   | cons c' cs' ih =>
-    intro s acc out l c cs h T f A
+    intro s s' acc out l c cs h T f A
     simp only [walk] at h
     split at h
     · rename_i l' hl
       simp only [WalkResult.left.injEq] at h
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+      obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
       cases l' with
       | consume k =>
         simp only [run, C.leave_consume hl f (acc ++ A)]
