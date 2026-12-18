@@ -30,7 +30,10 @@ Status:
 - done: an integration test that uses LangSec as a dependency from another
   Lake project (`tests/consumer/`);
 - done: a comparison of the lexer model with real PostgreSQL and MySQL servers
-  (`lake exe db-cases`, `scripts/test-databases.sh`, run in CI).
+  (`lake exe db-cases`, `scripts/test-databases.sh`, run in CI);
+- done: shell commands (`LangSec/Shell/`) and HTML (`LangSec/Html/`) as further
+  targets, on a generic core (`LangSec/Core/`), each compared in CI with real
+  implementations (dash and bash; html5lib).
 
 ## Build
 
@@ -93,6 +96,41 @@ function. It reads `{"input": "..."}` lines on stdin and answers each with
 `{"output": "..."}` (an encoder) or `{"accept": true|false}` (a validator) on
 stdout. See `tests/difftest/` for adapters, and `LangSec/Check/DiffTest.lean`
 for the options (`--count`, `--seed`, `--max-mismatches`).
+
+## Shell commands and HTML
+
+The same works for command lines run with `sh -c` and for HTML. Specifications
+have the types `LangSec.Shell.SiteSpec` and `LangSec.Html.SiteSpec`; the guard
+does not name the place of the hole, the analysis finds it:
+
+```lean
+import LangSec
+open LangSec LangSec.Shell LangSec.Html
+
+def convert : Shell.SiteSpec where
+  name := "thumbnail in app.py"
+  pre := "convert "
+  holes := [(.encoder .none shlexQuote shlexQuote_none, " -resize 50% out.png")]
+
+def greeting : Html.SiteSpec where
+  name := "greeting in views.py"
+  pre := "<p>Hello, "
+  holes := [(.table pyHtmlEscape, "!</p>")]
+```
+
+Guards: `.table t` (a replacement table, checked for the place the analysis
+found), `.encoder s0 f proof`, `.charset allowed` (a validator for non-empty
+values of these characters), `.validator allowed f proof`, `.raw`. See
+`LangSec/Examples/ShellSpecs.lean` and `LangSec/Examples/HtmlSpecs.lean`, and
+the module docs of `LangSec/Shell/Lexer.lean` and `LangSec/Html/Lexer.lean` for
+what each model covers. In short: shell values go into argument words, never
+the command name; HTML values go into text and quoted attribute values, not
+into scripts, event handlers, `style`, or URL attributes whose scheme is not
+fixed before the hole.
+
+`scripts/test-shells.sh` compares the shell model with dash and bash, and
+`scripts/test-html.sh` compares the HTML model with html5lib (`pip install
+html5lib`).
 
 ## Testing the lexer model against real databases
 

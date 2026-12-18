@@ -1,6 +1,7 @@
 # LangSec: design
 
-Status: agreed design for v1. Nothing is implemented yet.
+Status: implemented for SQL, shell commands and HTML. The sections below were
+agreed for v1 (SQL); §3a describes the later targets.
 
 ## 1. Goal
 
@@ -31,8 +32,9 @@ not aim for compatibility with them.
 
 ## 3. Scope of v1
 
-- **Target language: SQL only.** Later targets, in this order: shell argv,
-  then HTML. Prompt injection is out of scope (no formal grammar).
+- **Target language: SQL first.** Later targets, in this order: shell argv,
+  then HTML (both done, see §3a). Prompt injection is out of scope (no formal
+  grammar).
 - **Token level.** SQL is modelled by a lexer, not a full grammar. For literal
   contexts, confinement at the token level implies confinement at the syntax
   level, because the parser only sees tokens.
@@ -44,6 +46,32 @@ not aim for compatibility with them.
 - **Characters, not bytes.** SQL text is a sequence of Unicode characters.
   Byte-level attacks (for example, the GBK multibyte bypass of `addslashes`)
   are out of scope.
+
+## 3a. Shell commands and HTML
+
+Both reuse the SQL proof structure through a generic core (`LangSec/Core/`): a
+lexer, a *context* (the places where a value may go, with a lexer for the
+inside of such a place that does not see the content so far), replacement
+tables and charset validators checked by evaluation, the site analysis with its
+soundness theorem (`Core.analyze_sound`), and specifications with verdicts
+(`Core.Spec.verdict_sound`). A new target needs its lexer and a handful of
+lemmas about it, nothing else.
+
+- **Shell (`LangSec/Shell/`)**: command lines for `sh -c`. The property is
+  about argv: the command splits into exactly the intended words, and a value is
+  part of exactly one argument word. Values may go between words, into an
+  unquoted word, or inside `'...'` or `"..."`, never into the command name. The
+  model fails closed on expansions (`$`, backticks), globbing, here-documents,
+  process substitution and shell keywords. Not covered: whether the program
+  treats an argument as code (`sh -c`, `eval`, `find -exec`) or as an option
+  (a value starting with `-`).
+- **HTML (`LangSec/Html/`)**: the WHATWG tokenizer where the model covers a
+  construct, errors elsewhere. Values may go into text and quoted attribute
+  values. Not into event handlers, `style`, `srcdoc`, `srcset`, `<meta
+  content>`, or a URL attribute whose scheme the constant text does not fix yet
+  (the value could start with `javascript:`); not into raw text elements such as
+  `script`, comments, unquoted values or the inside of a tag. The property is
+  about tokens, not about the tree the tree builder makes from them.
 
 ## 4. Building blocks
 
@@ -108,6 +136,12 @@ by the agent in the target language and proved via their Lean model.
   the settings the model assumes (`standard_conforming_strings = on`; no
   `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES`). The comparison found one model bug,
   now fixed: in MySQL a newline right after `--` ends the comment at once.
+- That the shell model matches `sh`. Checked in CI against dash and bash
+  (`lake exe shell-cases`, `scripts/test-shells.sh`): the argv a shell gives
+  `printargs <text>` must be exactly the model's words.
+- That the HTML model matches the WHATWG tokenizer. Checked in CI against
+  html5lib (`lake exe html-cases`, `scripts/test-html.sh`). Browsers are not
+  tested directly.
 - That the connection uses UTF-8.
 - That parameterised queries are safe in the database driver.
 - Strings with lone surrogates.
@@ -133,8 +167,8 @@ by the agent in the target language and proved via their Lean model.
   `Plausible`. Random inputs come from a small generator of our own
   (`LangSec/DiffTest.lean`).
 - Namespace `LangSec`, modules such as `LangSec.Sql.Lexer`,
-  `LangSec.Encoder.Table`, `LangSec.Site`. Later targets go to
-  `LangSec.Shell` and `LangSec.Html`.
+  `LangSec.Encoder.Table`, `LangSec.Site`. The later targets are in
+  `LangSec.Shell` and `LangSec.Html`, on top of `LangSec.Core`.
 - All code, comments and documents are in English.
 
 ## 9. Demos (`examples/`)

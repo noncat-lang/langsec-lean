@@ -1,9 +1,9 @@
 ---
 name: verify-injection
-description: Prove with Lean and the LangSec package that the SQL queries a program builds are free of injection, or find a concrete attack. Use when asked to check existing code for SQL injection, or when writing new code that builds SQL queries from strings, in any language (Java, TypeScript, Python, ...).
+description: Prove with Lean and the LangSec package that the SQL queries, shell command lines or HTML a program builds are free of injection, or find a concrete attack. Use when asked to check existing code for SQL injection, command injection or XSS, or when writing new code that builds SQL, `sh -c` command lines or HTML from strings, in any language (Java, TypeScript, Python, ...).
 ---
 
-# Verify a program's SQL queries with LangSec
+# Verify a program's SQL queries, shell commands and HTML with LangSec
 
 You model each place where the program builds a SQL query as a Lean
 `LangSec.SiteSpec`, let Lean decide whether it is injection-free, and test that
@@ -126,5 +126,42 @@ fix the **code**. Never drop the adapter or narrow its inputs.
 
 Always state the trust base with the result: the model's translation of the
 code (tested, not proved), the SQL lexer model (tested against the
-documentation, not against a real database), a UTF-8 connection, the driver for
-parameterised queries.
+documentation and in CI against PostgreSQL 17 and MySQL 8.4), a UTF-8
+connection, the driver for parameterised queries.
+
+## Shell commands and HTML
+
+The same loop works for command lines run through a shell (`subprocess` with
+`shell=True`, `os.system`, `child_process.exec`, `Runtime.exec` with `sh -c`) and
+for HTML built from strings. Use `LangSec.Shell.SiteSpec` or
+`LangSec.Html.SiteSpec` instead of `SiteSpec`; there is no dialect, and the guard
+does not name the hole's place (the analysis finds it):
+
+| The code | Guard |
+|---|---|
+| a character-replacement escaper (`html.escape`, `'` → `'\''`) | `.table t` |
+| Python's `shlex.quote` | `.encoder .none shlexQuote shlexQuote_none` (between words) or `.encoder .plain shlexQuote shlexQuote_plain` (inside a word) |
+| a check that accepts only non-empty values of some characters | `.charset allowed` |
+| another escaper or validator | `.encoder s0 f proof` / `.validator allowed f proof` |
+| nothing | `.raw` |
+
+Ready-made tables: `Shell.sqEscape` (inside `'...'`), `Shell.dqEscape` (inside
+`"..."`), `Html.pyHtmlEscape`, `Html.pyHtmlEscapeNoQuote`, `Html.htmlEscape`,
+`Html.owaspForHtml`. Examples: `LangSec/Examples/ShellSpecs.lean`,
+`LangSec/Examples/HtmlSpecs.lean`.
+
+What `NOT PROVED` means there, and what to report beyond the verdict:
+
+- Shell: a value in the command name, after `>` without a space, right before a
+  redirection, or inside `$`/backticks/globbing (outside the model). Even a
+  proved site passes the value as one argument only: report it if the command
+  runs its argument as code (`sh -c`, `eval`, `find -exec`, `ssh`) or the value
+  can start with `-` without a `--` before it.
+- HTML: a value inside `<script>`/`<style>`/`<textarea>`, an event handler
+  (`on*`), `style`, `srcdoc`, an unquoted attribute, or a URL attribute whose
+  scheme is not fixed by constant text before the hole (`href="` + value can be
+  `javascript:`; `href="/users/` + value cannot). Prefer a template engine with
+  auto-escaping for new code; model the escaping it does.
+
+Trust base: the shell model is tested in CI against dash and bash, the HTML
+model against html5lib (not against browsers directly).
