@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          build-args: "--wfail"
+          test: false
+          lint: false
+      - name: Axiom audit (no sorry, only standard axioms)
+        run: lake exe axiom-audit
+      - name: Test lake exe check
+        run: scripts/test-check.sh
+      - name: Test lake exe difftest
+        run: scripts/test-difftest.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Demos
+        run: scripts/test-demos.sh

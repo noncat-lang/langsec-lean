@@ -1,0 +1,43 @@
+name = "langsec"
+version = "0.1.0"
+defaultTargets = ["LangSec", "LangSecTest", "Demo", "check", "difftest", "axiom-audit"]
+
+[[require]]
+name = "plausible"
+git = "https://github.com/leanprover-community/plausible"
+rev = "v4.37.0"
+
+[[lean_lib]]
+name = "LangSec"
+
+# Tests: each is a `#guard`, so a failing test fails the build.
+[[lean_lib]]
+name = "LangSecTest"
+
+# Lean models of the demo programs in examples/; see examples/README.md.
+[[lean_lib]]
+name = "Demo"
+srcDir = "examples/lean"
+
+# Specifications that `lake exe check` must reject; see scripts/test-check.sh.
+# Not a default target: they contain `sorry` on purpose.
+[[lean_lib]]
+name = "CheckFixtures"
+
+# Reports, for each query site, whether it is proved safe or has a counterexample.
+[[lean_exe]]
+name = "check"
+root = "LangSec.Check.Main"
+supportInterpreter = true
+
+# Compares a hole's real encoder or validator with its Lean model.
+[[lean_exe]]
+name = "difftest"
+root = "LangSec.Check.DiffTest"
+supportInterpreter = true
+
+# Fails if any declaration in `LangSec` depends on `sorry` or a non-standard axiom.
+[[lean_exe]]
+name = "axiom-audit"
+root = "LangSec.AxiomAudit"
+supportInterpreter = true
