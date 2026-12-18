@@ -85,7 +85,7 @@ def genInput (r : Rng) : List Char × Rng := Id.run do
 def seedInputs : List (List Char) :=
   [[]] ++ (specialChars ++ nonAscii).map ([·]) ++
   ["x' OR 1=1 -- ", "x\\' OR 1=1 -- ", "1 OR 1=1", "1;DROP TABLE users", "''", "\\\\'",
-   "0", "42", "007", "-5", "1.5", "1e5", " 1", "1 "].map String.toList
+   "0", "42", "007", "-5", "1.5", "1e5", " 1", "1 ", "1\n", "١٢٣"].map String.toList
 
 /-- `count` inputs: the seeds, then random ones. -/
 def inputs (seed : UInt64) (count : Nat) : List (List Char) := Id.run do

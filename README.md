@@ -25,7 +25,8 @@ Status:
   means syntactic confinement;
 - done: `lake exe difftest` (`LangSec/Check/DiffTest.lean`), which compares a
   hole's real encoder or validator with its Lean model;
-- not done yet: the agent skill, the demos.
+- done: the agent skill `.claude/skills/verify-injection/` and demos in
+  Python, Java and TypeScript (`examples/`, see `examples/README.md`).
 
 ## Build
 

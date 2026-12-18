@@ -1,6 +1,6 @@
 name = "langsec"
 version = "0.1.0"
-defaultTargets = ["LangSec", "LangSecTest", "check", "difftest", "axiom-audit"]
+defaultTargets = ["LangSec", "LangSecTest", "Demo", "check", "difftest", "axiom-audit"]
 
 [[require]]
 name = "plausible"
@@ -13,6 +13,11 @@ name = "LangSec"
 # Tests: each is a `#guard`, so a failing test fails the build.
 [[lean_lib]]
 name = "LangSecTest"
+
+# Lean models of the demo programs in examples/; see examples/README.md.
+[[lean_lib]]
+name = "Demo"
+srcDir = "examples/lean"
 
 # Specifications that `lake exe check` must reject; see scripts/test-check.sh.
 # Not a default target: they contain `sorry` on purpose.

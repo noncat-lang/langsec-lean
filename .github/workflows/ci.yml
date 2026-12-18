@@ -20,3 +20,12 @@ jobs:
         run: scripts/test-check.sh
       - name: Test lake exe difftest
         run: scripts/test-difftest.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Demos
+        run: scripts/test-demos.sh
