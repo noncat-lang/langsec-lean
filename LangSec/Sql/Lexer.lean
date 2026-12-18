@@ -51,7 +51,7 @@ namespace LangSec.Sql
 inductive Dialect where
   | postgres
   | mysql
-  deriving Repr, DecidableEq, BEq
+  deriving Repr, DecidableEq
 
 /-- A SQL token. Contents are decoded: escapes are already resolved. -/
 inductive Token where

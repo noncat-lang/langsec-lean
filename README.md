@@ -8,8 +8,13 @@ Status:
 
 - done: the SQL lexer model for PostgreSQL and MySQL (`LangSec/Sql/Lexer.lean`),
   tested against cases from the database documentation (`LangSecTest/`);
-- not done yet: table encoders, query sites, `lake exe check`, the differential
-  test, the agent skill, the demos.
+- done: replacement-table encoders (`LangSec/Encoder/Table.lean`) with a generic
+  proof that every table passing a decidable check is safe for string literals
+  (`Table.stringSafe`), and real-world tables with proofs and counterexamples
+  (`LangSec/Encoder/Examples.lean`, `LangSecTest/Encoder/Table.lean`);
+- not done yet: arbitrary-function encoders beyond the `StringSafe` definition,
+  validators, query sites, `lake exe check`, the differential test, the agent
+  skill, the demos.
 
 ## Build
 
