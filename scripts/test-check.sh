@@ -14,7 +14,8 @@ expected = {
     "LangSec.Examples.userLookupMysql": "counterexample",
     "LangSec.Examples.orderByIdRaw": "counterexample",
     "LangSec.Examples.nameSearchRaw": "counterexample",
-    "LangSec.Examples.likeSearch": "not-proved",
+    "LangSec.Examples.likeSearch": "proved",
+    "LangSec.Examples.sortByColumn": "not-proved",
 }
 ok = True
 for decl, status in expected.items():

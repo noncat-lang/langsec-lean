@@ -22,3 +22,7 @@ export function listBooks(size: string): string {
 export function searchByTitle(term: string): string {
   return "SELECT * FROM books WHERE title LIKE '%" + escapeString(term) + "%'";
 }
+
+export function sortBooks(column: string): string {
+  return "SELECT * FROM books ORDER BY " + escapeString(column);
+}

@@ -24,7 +24,7 @@ PY
 
 check Consumer.Python '{"findCustomer": "proved", "listOrders": "proved", "findOrderByRef": "counterexample"}'
 check Consumer.Java '{"findByCustomer": "proved", "findById": "proved", "findByStatus": "counterexample"}'
-check Consumer.TypeScript '{"findByAuthor": "proved", "listBooks": "proved", "searchByTitle": "not-proved"}'
+check Consumer.TypeScript '{"findByAuthor": "proved", "listBooks": "proved", "searchByTitle": "proved", "sortBooks": "not-proved"}'
 
 java_build=$(mktemp -d)
 javac -d "$java_build" java/*.java || { echo "FAIL javac"; exit 1; }
@@ -46,6 +46,7 @@ expect 0 Consumer.Java Consumer.Java.findById java -cp "$java_build" Adapter isO
 ts="node --experimental-strip-types typescript/adapter.ts"
 expect 0 Consumer.TypeScript Consumer.TypeScript.findByAuthor $ts escapeString
 expect 0 Consumer.TypeScript Consumer.TypeScript.listBooks $ts isPageSize
+expect 0 Consumer.TypeScript Consumer.TypeScript.searchByTitle $ts escapeString
 
 rm -rf "$java_build"
 [ "$fail" -eq 0 ] && echo "consumer: all outcomes as expected"

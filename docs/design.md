@@ -62,11 +62,13 @@ not aim for compatibility with them.
   of every hole from the lexer model itself and checks that the building block
   fits that context. A hole in a forbidden position (for example, bare SQL
   code) is a finding.
-- **Hole positions in v1.** A string hole must be the whole content of a
-  literal: right after the opening quote and right before the closing quote
-  (so `LIKE '%<hole>%'` is rejected). A number hole must stand between two
-  tokens and be followed by a character that ends a number. Other positions
-  are reported as "not checkable".
+- **Hole positions.** A string hole must be inside a string literal. Constant
+  text may come before and after it in the same literal (`LIKE '%<hole>%'`),
+  but each literal holds at most one hole and must close before the next hole.
+  The proof is about structure only: `%` and `_` in a value still act as `LIKE`
+  wildcards, which is a question of meaning, not of injection. A number hole
+  must stand between two tokens and be followed by a character that ends a
+  number. Other positions are reported as "not checkable".
 - **Parameterised queries** (`PreparedStatement`, `$1`, `?`) count as a safe
   sink by assumption, without proof. Their safety depends on the database
   driver. They are listed in the trusted base.

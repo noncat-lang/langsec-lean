@@ -4,8 +4,8 @@ import LangSec
 # Model of `tests/consumer/typescript/catalog.ts`
 
 MySQL queries. Uses a table guard, a custom validator whose proof the user
-writes (via `NumSafe.mono`), and a hole inside a `LIKE` pattern, which v1
-reports as not proved.
+writes (via `NumSafe.mono`), a hole inside a `LIKE` pattern, and a hole in
+identifier position, which LangSec reports as not proved.
 -/
 
 namespace Consumer.TypeScript
@@ -43,11 +43,19 @@ def listBooks : SiteSpec where
   pre := "SELECT * FROM books ORDER BY title LIMIT "
   holes := [(.validator isPageSize isPageSize_numSafe, "")]
 
-/-- `searchByTitle`: the term sits inside a `LIKE` pattern, outside the v1 model. -/
+/-- `searchByTitle`: the term sits inside a `LIKE` pattern, with `%` around it. -/
 def searchByTitle : SiteSpec where
   name := "consumer typescript: searchByTitle"
   dialect := .mysql
   pre := "SELECT * FROM books WHERE title LIKE '%"
   holes := [(.table '\'' escapeString, "%'")]
+
+/-- `sortBooks`: the column name is pasted after `ORDER BY`, outside any literal. An
+escaped value there is SQL code, so this is not provable. -/
+def sortBooks : SiteSpec where
+  name := "consumer typescript: sortBooks"
+  dialect := .mysql
+  pre := "SELECT * FROM books ORDER BY "
+  holes := [(.table '\'' escapeString, "")]
 
 end Consumer.TypeScript

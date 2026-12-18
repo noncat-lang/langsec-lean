@@ -90,9 +90,12 @@ lake exe check MyModel
   (`SiteSpec.verdict_sound`), provided the model matches the code (step 4).
 - `COUNTEREXAMPLE`: a concrete attack value, the query it produces and its
   tokens. This is a real finding.
-- `NOT PROVED`: the site is outside the model (for example, a hole in the middle
-  of a literal such as `LIKE '%…%'`, or an unsupported SQL construct). Report it;
-  do not call it safe.
+- `NOT PROVED`: the site is outside the model (for example, a string hole in
+  identifier position such as `ORDER BY <hole>`, two holes in one literal, or an
+  unsupported SQL construct). Report it; do not call it safe. A hole inside a
+  literal with constant text around it (`LIKE '%<hole>%'`) is supported; note
+  that `%` and `_` in the value still act as wildcards, which the proof does not
+  cover.
 - `REJECTED`: the specification depends on `sorry` or an extra axiom. Fix the
   specification.
 

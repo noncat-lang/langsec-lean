@@ -36,7 +36,12 @@ theorem userLookup_safe (name id : List Char) (hname : Dialect.postgres.validVal
     lexList .postgres (userLookup.render [name, id]) = .ok (userLookupTokens name id) := by
   have h := Site.sound (d := .postgres) (s := userLookup) (by decide) (vals := [name, id])
     ⟨⟨Table.stringSafe (by decide), hname⟩, ⟨digits_numSafe .postgres, hid⟩, trivial⟩
-  rw [h]
-  rfl
+  have hs : (Site.skeleton .postgres userLookup).getD [] =
+      [.tok (.word "SELECT".toList), .tok (.op '*'), .tok (.word "FROM".toList),
+       .tok (.word "users".toList), .tok (.word "WHERE".toList), .tok (.word "name".toList),
+       .tok (.op '='), .strHole [] [], .tok (.word "AND".toList), .tok (.word "id".toList),
+       .tok (.op '='), .numHole, .tok (.op ';')] := by decide
+  rw [h, hs]
+  simp [fill, userLookupTokens]
 
 end LangSec.Examples
