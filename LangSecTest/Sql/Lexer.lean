@@ -144,6 +144,9 @@ def unsupported (d : Dialect) (s : String) : Bool :=
 #guard lexesTo .mysql "1-- 2" [num "1", .comment]
 #guard lexesTo .mysql "1--\t2\n3" [num "1", .comment, num "3"]
 #guard unsupported .mysql "1--"
+-- A newline right after `--` ends the comment at once: the next line is code.
+-- Found by comparing with MySQL 8.4 (scripts/test-databases.sh).
+#guard lexesTo .mysql "1--\n2" [num "1", .comment, num "2"]
 
 -- `#` starts a comment.
 #guard lexesTo .mysql "1 # c\n2" [num "1", .comment, num "2"]
@@ -161,5 +164,9 @@ def unsupported (d : Dialect) (s : String) : Bool :=
 
 -- NUL is allowed inside strings.
 #guard lexesTo .mysql "'a\x00b'" [str "a\x00b"]
+-- but not in comments, where MySQL's parser stops (scripts/test-databases.sh).
+#guard failsWith .mysql "1 -- a\x00b\n2" (.unexpectedChar '\x00')
+#guard failsWith .mysql "1 /* a\x00b */ 2" (.unexpectedChar '\x00')
+#guard failsWith .mysql "1 --\x00" (.unexpectedChar '\x00')
 
 end LangSecTest.Sql

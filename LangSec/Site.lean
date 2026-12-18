@@ -22,9 +22,9 @@ safety is an assumption (`docs/design.md`, §6).
 hole itself; the guard does not say where the hole is. It accepts a hole only in
 these positions, and otherwise names the hole and the reason:
 
-* a string hole right after an opening quote `q` (nothing else in the literal
-  before the value), and followed by the closing quote `q` and then not by a
-  second `q`;
+* a string hole inside a string literal delimited by `q`. Constant text may
+  come before and after the value in the same literal (`LIKE '%<hole>%'`), but
+  the literal must end before the next hole: one hole per literal;
 * a number hole between two tokens, followed by a character that ends a number
   literal (`numBoundary`), or at the very end.
 
@@ -81,10 +81,11 @@ def GuardsOk (d : Dialect) : List (Guard × List Char) → List (List Char) → 
   | (g, _) :: hs, v :: vs => g.Ok d v ∧ GuardsOk d hs vs
   | _, _ => False
 
-/-- A token of the skeleton: a constant token, or the place of a hole's value. -/
+/-- A token of the skeleton: a constant token, or the place of a hole's value. A string
+hole's literal may hold constant text before and after the value. -/
 inductive SkelTok where
   | tok (t : Token)
-  | strHole
+  | strHole (pre post : List Char)
   | numHole
   deriving Repr, DecidableEq
 
@@ -92,7 +93,7 @@ inductive SkelTok where
 def fill : List SkelTok → List (List Char) → List Token
   | [], _ => []
   | .tok t :: s, vs => t :: fill s vs
-  | .strHole :: s, v :: vs => .str v :: fill s vs
+  | .strHole pre post :: s, v :: vs => .str (pre ++ v ++ post) :: fill s vs
   | .numHole :: s, v :: vs => .num v :: fill s vs
   | _ :: s, [] => fill s []
 
@@ -116,6 +117,30 @@ inductive SiteError where
 def numBoundary (c : Char) : Bool :=
   !isDigit c && c != '.' && c != 'e' && c != 'E' && !isIdentCont c
 
+/-- How the constant text after a string hole continues the literal. -/
+inductive LitResult where
+  /-- The literal is still open at the end of the text. -/
+  | inLit (out : List Char)
+  /-- The literal closes with the last character of the text. -/
+  | closedAtEnd (out : List Char)
+  /-- The literal closes, and `c :: cs` follows it. -/
+  | closed (out : List Char) (c : Char) (cs : List Char)
+  /-- The text cannot be lexed inside the literal. -/
+  | fail
+
+/-- Follow constant text inside a string literal delimited by `q`, from mode `m`, with the
+decoded characters so far in `out` (reversed). -/
+def litWalk (d : Dialect) (q : Char) : SMode → List Char → List Char → LitResult
+  | .body, [], out => .inLit out
+  | .quote, [], out => .closedAtEnd out
+  | .esc, [], _ => .fail
+  | m, c :: cs, out =>
+    if m = .quote ∧ c ≠ q then .closed out c cs
+    else
+      match strStep d q m c with
+      | none => .fail
+      | some (m', δ) => litWalk d q m' cs (δ ++ out)
+
 /-- Continue the skeleton with a hole, the constant tokens `s.toks` after it, and `r`. -/
 def continueWith (h : SkelTok) (s : State) (r : Except SiteError (List SkelTok)) :
     Except SiteError (List SkelTok) :=
@@ -132,22 +157,23 @@ def analyzeRest (d : Dialect) (i : Nat) (m : Mode) :
     | .ok e => .ok (e.reverse.map .tok)
     | .error x => .error (.lex x)
   | (.str q _, part) :: rest =>
-    if q ∈ d.stringQuotes ∧ m = .str q [] then
-      match part with
-      | [] => .error (.afterHole i "expected the closing quote")
-      | q' :: part' =>
-        if q' ≠ q then .error (.afterHole i "expected the closing quote") else
-        match part' with
-        | [] =>
-          if rest = [] then .ok [.strHole]
+    match m with
+    | .str q' A =>
+      if q' = q then
+        match litWalk d q .body part [] with
+        | .closedAtEnd out =>
+          if rest = [] then .ok [.strHole A.reverse out.reverse]
           else .error (.afterHole i "the next hole follows the closing quote directly")
-        | c :: part'' =>
-          if c = q then .error (.afterHole i "a quote right after the closing quote")
-          else
-            match run d ⟨[], .start⟩ (c :: part'') with
-            | .error x => .error (.lex x)
-            | .ok s => continueWith .strHole s (analyzeRest d (i + 1) s.mode rest)
-    else .error (.holeContext i "a string hole must come right after an opening quote")
+        | .closed out c cs =>
+          match run d ⟨[], .start⟩ (c :: cs) with
+          | .error x => .error (.lex x)
+          | .ok s =>
+            continueWith (.strHole A.reverse out.reverse) s (analyzeRest d (i + 1) s.mode rest)
+        | .inLit _ =>
+          .error (.afterHole i "the literal is not closed before the next hole (one hole per literal)")
+        | .fail => .error (.afterHole i "the text after the hole cannot be lexed inside the literal")
+      else .error (.holeContext i "the hole is inside a literal with a different quote")
+    | _ => .error (.holeContext i "a string hole must be inside a string literal")
   | (.num _, part) :: rest =>
     if m = .start then
       match part with
@@ -194,6 +220,54 @@ theorem run_strQuote_other {d : Dialect} {q c : Char} (hc : c ≠ q) (T : List T
   | ok r =>
     obtain ⟨e, m⟩ := r
     simp [emitThen]
+
+theorem run_litWalk_closedAtEnd {d : Dialect} {q : Char} :
+    ∀ {P : List Char} {m : SMode} {acc out : List Char},
+    litWalk d q m P acc = .closedAtEnd out → ∀ (T : List Token) (A : List Char),
+    run d ⟨T, m.toMode q (acc ++ A)⟩ P = .ok ⟨T, .strQuote q (out ++ A)⟩ := by
+  intro P
+  induction P with
+  | nil =>
+    intro m acc out h T A
+    cases m <;> simp [litWalk] at h
+    subst h
+    rfl
+  | cons c cs ih =>
+    intro m acc out h T A
+    simp only [litWalk] at h
+    split at h
+    · contradiction
+    · split at h
+      · contradiction
+      · rename_i m' δ hs
+        simp only [run, step_of_strStep hs (acc ++ A), List.nil_append]
+        rw [← List.append_assoc]
+        exact ih h T A
+
+theorem run_litWalk_closed {d : Dialect} {q : Char} :
+    ∀ {P : List Char} {m : SMode} {acc out : List Char} {c : Char} {cs : List Char},
+    litWalk d q m P acc = .closed out c cs → ∀ (T : List Token) (A : List Char),
+    run d ⟨T, m.toMode q (acc ++ A)⟩ P = run d ⟨.str (out ++ A).reverse :: T, .start⟩ (c :: cs) := by
+  intro P
+  induction P with
+  | nil =>
+    intro m acc out c cs h T A
+    cases m <;> simp [litWalk] at h
+  | cons c' cs' ih =>
+    intro m acc out c cs h T A
+    simp only [litWalk] at h
+    split at h
+    · rename_i hcond
+      simp only [LitResult.closed.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      obtain ⟨rfl, hne⟩ := hcond
+      exact run_strQuote_other hne T (acc ++ A) cs'
+    · split at h
+      · contradiction
+      · rename_i m' δ hs
+        simp only [run, step_of_strStep hs (acc ++ A), List.nil_append]
+        rw [← List.append_assoc]
+        exact ih h T A
 
 /-- After a complete number, a boundary character ends it and is lexed as from the
 start. -/
@@ -244,59 +318,52 @@ theorem analyzeRest_sound {d : Dialect} :
     | v :: vs, ⟨⟨hsafe, hv⟩, hg'⟩ =>
       simp only [analyzeRest] at h
       split at h
-      · rename_i hctx
-        obtain ⟨hq, rfl⟩ := hctx
-        -- The value stays inside the literal.
-        have hval : run d ⟨T, .str q []⟩ (enc v) = .ok ⟨T, .str q v.reverse⟩ := by
-          have := hsafe v hv T []
-          simpa using this
-        simp only [renderRest, Guard.encode]
-        rw [List.append_assoc, run_append, hval]
-        simp only
+      · rename_i q' A
         split at h
-        · contradiction
-        · rename_i q' part'
+        · rename_i hqq
+          subst hqq
+          -- The value stays inside the literal.
+          have hval : run d ⟨T, .str q' A⟩ (enc v) = .ok ⟨T, .str q' (v.reverse ++ A)⟩ :=
+            hsafe v hv T A
+          have hbody : Mode.str q' (v.reverse ++ A) =
+              SMode.toMode q' ([] ++ (v.reverse ++ A)) .body := rfl
+          simp only [renderRest, Guard.encode]
+          rw [List.append_assoc, run_append, hval]
+          simp only
           split at h
-          · contradiction
-          · rename_i hq'
-            have hq' : q' = q := Classical.byContradiction hq'
-            subst hq'
-            -- The closing quote.
-            have hclose : ∀ X, run d ⟨T, .str q' v.reverse⟩ (q' :: X) =
-                run d ⟨T, .strQuote q' v.reverse⟩ X := by
-              intro X
-              simp [run, step_str_quote hq]
-            rw [List.cons_append, hclose]
+          · -- The literal closes at the very end of the query.
+            rename_i out hw
             split at h
-            · -- The literal closes at the very end of the query.
+            · rename_i hrest
+              subst hrest
+              simp only [Except.ok.injEq] at h
+              subst h
+              match vs, hg' with
+              | [], _ =>
+                simp only [renderRest, List.append_nil]
+                rw [hbody, run_litWalk_closedAtEnd hw T]
+                simp [finish, finishMode, fill]
+            · contradiction
+          · -- The literal closes, and constant text follows.
+            rename_i out c cs hw
+            split at h
+            · contradiction
+            · rename_i s hs₀
+              rw [run_append, hbody, run_litWalk_closed hw T, ← run_append, run_append,
+                run_toks hs₀]
+              simp only
+              unfold continueWith at h
               split at h
-              · rename_i hrest
-                subst hrest
+              · rename_i S' hS'
                 simp only [Except.ok.injEq] at h
                 subst h
-                match vs, hg' with
-                | [], _ =>
-                  simp [renderRest, run, finish, finishMode, fill]
+                rw [analyzeRest_sound hs (i + 1) s.mode S' vs hS' hg']
+                simp [fill]
+                rw [← List.map_reverse, fill_tokens]
               · contradiction
-            · rename_i c part''
-              split at h
-              · contradiction
-              · rename_i hcq
-                rw [List.cons_append, run_strQuote_other hcq, ← List.cons_append, run_append]
-                split at h
-                · contradiction
-                · rename_i s hs₀
-                  rw [run_toks hs₀]
-                  simp only
-                  unfold continueWith at h
-                  split at h
-                  · rename_i S' hS'
-                    simp only [Except.ok.injEq] at h
-                    subst h
-                    rw [analyzeRest_sound hs (i + 1) s.mode S' vs hS' hg']
-                    simp [fill]
-                    rw [← List.map_reverse, fill_tokens]
-                  · contradiction
+          · contradiction
+          · contradiction
+        · contradiction
       · contradiction
   | (.num accept, part) :: hs, i, m, S, vs, h, hg, T => by
     match vs, hg with

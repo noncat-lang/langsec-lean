@@ -9,3 +9,7 @@ Small Python adapters, used by `scripts/test-difftest.sh`. Each one reads
 | `quote_doubling_first_only.py` | replaces only the first quote | no |
 | `digits_regex.py` | `re.fullmatch(r"[0-9]+", s)` | yes |
 | `digits_isdigit.py` | `s.isdigit()` | no: Python counts `١`, `²` and others as digits |
+| `shlex_quote.py` | Python's `shlex.quote` (shell) | yes |
+| `single_quotes_only.py` | `"'" + s + "'"` (shell) | no |
+| `html_escape.py` | Python's `html.escape` (HTML) | yes |
+| `html_escape_amp_last.py` | escapes `&` last, so `<` becomes `&amp;lt;` (HTML) | no |

@@ -28,7 +28,12 @@ Status:
 - done: the agent skill `.claude/skills/verify-injection/` and demos in
   Python, Java and TypeScript (`examples/`, see `examples/README.md`);
 - done: an integration test that uses LangSec as a dependency from another
-  Lake project (`tests/consumer/`).
+  Lake project (`tests/consumer/`);
+- done: a comparison of the lexer model with real PostgreSQL and MySQL servers
+  (`lake exe db-cases`, `scripts/test-databases.sh`, run in CI);
+- done: shell commands (`LangSec/Shell/`) and HTML (`LangSec/Html/`) as further
+  targets, on a generic core (`LangSec/Core/`), each compared in CI with real
+  implementations (dash and bash; html5lib).
 
 ## Build
 
@@ -51,7 +56,11 @@ rev = "main"   # better: pin a commit
 
 `lake exe check` and `lake exe difftest` then work from that project.
 `tests/consumer/` is such a project, with Python, Java and TypeScript code and
-their models; `scripts/test-consumer.sh` runs it in CI.
+their models; `scripts/test-consumer.sh` runs it in CI. It uses a path
+dependency; `scripts/test-git-consumer.sh [REV]` also checks the real thing: a
+fresh project that requires LangSec by git URL at a pushed commit (CI passes
+the commit under test), builds a SQL, a shell and an HTML site against it, and
+runs `lake exe check` and `lake exe difftest` there.
 
 ## Checking a program's query sites
 
@@ -91,6 +100,59 @@ function. It reads `{"input": "..."}` lines on stdin and answers each with
 `{"output": "..."}` (an encoder) or `{"accept": true|false}` (a validator) on
 stdout. See `tests/difftest/` for adapters, and `LangSec/Check/DiffTest.lean`
 for the options (`--count`, `--seed`, `--max-mismatches`).
+
+## Shell commands and HTML
+
+The same works for command lines run with `sh -c` and for HTML. Specifications
+have the types `LangSec.Shell.SiteSpec` and `LangSec.Html.SiteSpec`; the guard
+does not name the place of the hole, the analysis finds it:
+
+```lean
+import LangSec
+open LangSec LangSec.Shell LangSec.Html
+
+def convert : Shell.SiteSpec where
+  name := "thumbnail in app.py"
+  pre := "convert "
+  holes := [(.encoder .none shlexQuote shlexQuote_none, " -resize 50% out.png")]
+
+def greeting : Html.SiteSpec where
+  name := "greeting in views.py"
+  pre := "<p>Hello, "
+  holes := [(.table pyHtmlEscape, "!</p>")]
+```
+
+Guards: `.table t` (a replacement table, checked for the place the analysis
+found), `.encoder s0 f proof`, `.charset allowed` (a validator for non-empty
+values of these characters), `.validator allowed f proof`, `.raw`. See
+`LangSec/Examples/ShellSpecs.lean` and `LangSec/Examples/HtmlSpecs.lean`, and
+the module docs of `LangSec/Shell/Lexer.lean` and `LangSec/Html/Lexer.lean` for
+what each model covers. In short: shell values go into argument words, never
+the command name; HTML values go into text and quoted attribute values, not
+into scripts, event handlers, `style`, or URL attributes whose scheme is not
+fixed before the hole.
+
+`scripts/test-shells.sh` compares the shell model with dash and bash, and
+`scripts/test-html.sh` compares the HTML model with html5lib (`pip install
+html5lib`).
+
+## Testing the lexer model against real databases
+
+The proofs are about the lexer model, so the model must match the database.
+`scripts/test-databases.sh` generates queries with `lake exe db-cases`, lets the
+model predict each result (a string literal's content, a number, or `1` after
+a comment), and checks that PostgreSQL and MySQL return exactly that. CI runs it
+against PostgreSQL 17 and MySQL 8.4. Locally, for example:
+
+```sh
+docker run -d -e POSTGRES_PASSWORD=pw -p 5432:5432 postgres:17
+docker run -d -e MYSQL_ROOT_PASSWORD=pw -p 3306:3306 mysql:8.4
+pip install "psycopg[binary]" pymysql
+PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=pw MYSQL_PASSWORD=pw scripts/test-databases.sh
+```
+
+The model may reject queries the database accepts (it fails closed); those are
+counted, not compared.
 
 Lean version: see `lean-toolchain`. No dependencies beyond Lean itself: no
 Mathlib, no Batteries. Random inputs for the differential test come from a small

@@ -10,7 +10,8 @@ Input for `lake exe check LangSec.Examples.Specs`. One site for each verdict:
 * `userLookupMysql`: counterexample (quote doubling is not safe in MySQL);
 * `orderByIdRaw`: counterexample (a number context without a validator);
 * `nameSearchRaw`: counterexample (a string concatenated without encoding);
-* `likeSearch`: not proved (a hole in the middle of a literal is outside v1).
+* `likeSearch`: proved (the hole sits inside a `LIKE` pattern, between `%` signs).
+* `sortByColumn`: not proved (a string hole in identifier position is SQL code).
 -/
 
 namespace LangSec.Examples
@@ -52,5 +53,11 @@ def likeSearch : SiteSpec where
   dialect := .postgres
   pre := "SELECT * FROM users WHERE name LIKE '%"
   holes := [(.table '\'' quoteDoubling, "%'")]
+
+def sortByColumn : SiteSpec where
+  name := "sortByColumn (PostgreSQL, hole after ORDER BY)"
+  dialect := .postgres
+  pre := "SELECT * FROM users ORDER BY "
+  holes := [(.table '\'' quoteDoubling, "")]
 
 end LangSec.Examples

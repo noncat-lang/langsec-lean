@@ -39,6 +39,14 @@ def rejectsAfter (d : Dialect) (s : Site) (i : Nat) : Bool :=
 #guard (site1 "SELECT * FROM t WHERE id IN (" numG ")").check .postgres
 #guard (site1 "SELECT * FROM t WHERE name = '" strG "'").check .postgres
 #guard (site1 "UPDATE t SET a = '" strG "' WHERE id = 1").check .postgres
+-- A string hole in the middle of a literal, with constant text around it.
+#guard (site1 "SELECT * FROM t WHERE name LIKE '%" strG "%'").check .postgres
+#guard (site1 "SELECT * FROM t WHERE name LIKE 'a''b%" strG "%c''d'").check .postgres
+#guard (site1 "SELECT 'x" strG "'").check .postgres
+#guard (site1 "SELECT '" strG "y' AS z").check .mysql
+-- The skeleton keeps the constant text of the literal.
+#guard ((site1 "SELECT 'a''" strG "%'").skeleton .postgres).map (·.drop 1) ==
+  some [.strHole "a'".toList "%".toList]
 
 /-! ## Rejected: the hole is in the wrong position -/
 
@@ -46,8 +54,6 @@ def rejectsAfter (d : Dialect) (s : Site) (i : Nat) : Bool :=
 #guard rejectsHole .postgres (site1 "SELECT * FROM t WHERE name = " strG "") 0
 -- A number hole inside quotes.
 #guard rejectsHole .postgres (site1 "SELECT * FROM t WHERE id = '" numG "'") 0
--- A string hole in the middle of a literal (not supported in v1).
-#guard rejectsHole .postgres (site1 "SELECT * FROM t WHERE name LIKE '%" strG "%'") 0
 -- A string hole inside a double-quoted identifier in PostgreSQL.
 #guard rejectsHole .postgres (site1 "SELECT * FROM \"" (.str '"' quoteDoubling.encode) "\"") 0
 -- A number hole directly after a minus sign.
@@ -70,6 +76,11 @@ def rejectsAfter (d : Dialect) (s : Site) (i : Nat) : Bool :=
 #guard rejectsAfter .postgres (site1 "SELECT '" strG "''") 0
 -- No closing quote.
 #guard rejectsAfter .postgres (site1 "SELECT '" strG " FROM t") 0
+-- Two holes in one literal.
+#guard rejectsAfter .postgres
+  ⟨"SELECT '".toList, [(strG, "-".toList), (strG, "'".toList)]⟩ 0
+-- An open escape at the end of the text inside a MySQL literal.
+#guard rejectsAfter .mysql (site1 "SELECT '" (.str '\'' mysqlRealEscapeString.encode) "\\") 0
 
 /-! ## Position fine, guard not safe -/
 

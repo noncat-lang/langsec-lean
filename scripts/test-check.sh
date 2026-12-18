@@ -14,7 +14,8 @@ expected = {
     "LangSec.Examples.userLookupMysql": "counterexample",
     "LangSec.Examples.orderByIdRaw": "counterexample",
     "LangSec.Examples.nameSearchRaw": "counterexample",
-    "LangSec.Examples.likeSearch": "not-proved",
+    "LangSec.Examples.likeSearch": "proved",
+    "LangSec.Examples.sortByColumn": "not-proved",
 }
 ok = True
 for decl, status in expected.items():
@@ -32,6 +33,27 @@ if set(reports) != set(expected):
 sys.exit(0 if ok else 1)
 PY
 
+check_module() {
+  local module=$1 expected=$2
+  local out
+  out=$(lake exe check --json "$module" || true)
+  python3 - "$module" "$expected" "$out" <<'PY'
+import json, sys
+module, expected, out = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+got = {r["decl"].split(".")[-1]: r["status"] for r in out}
+if got != expected:
+    print(f"FAIL check {module}: {got}, expected {expected}")
+    sys.exit(1)
+PY
+}
+
+check_module LangSec.Examples.ShellSpecs '{"convertShlex": "proved", "grepSingleQuoted": "proved",
+  "echoDoubleQuoted": "proved", "pingRaw": "counterexample", "rmTableUnquoted": "counterexample",
+  "dqWithoutDollar": "counterexample", "commandFromValue": "not-proved"}'
+check_module LangSec.Examples.HtmlSpecs '{"greeting": "proved", "profileLink": "proved",
+  "imgAltNoQuote": "counterexample", "commentRaw": "counterexample", "linkFullUrl": "not-proved",
+  "onclickHandler": "not-proved", "scriptString": "not-proved"}'
+
 lake build CheckFixtures.Sorry >/dev/null 2>&1 || true
 out=$(lake exe check --json CheckFixtures.Sorry || true)
 python3 - "$out" <<'PY'
@@ -40,6 +62,18 @@ reports = json.loads(sys.argv[1])
 assert len(reports) == 1, reports
 r = reports[0]
 assert r["status"] == "rejected", r
+assert "sorryAx" in r["axioms"], r
+PY
+
+lake build CheckFixtures.ShellSorry >/dev/null 2>&1 || true
+out=$(lake exe check --json CheckFixtures.ShellSorry || true)
+python3 - "$out" <<'PY'
+import json, sys
+reports = json.loads(sys.argv[1])
+assert len(reports) == 1, reports
+r = reports[0]
+assert r["status"] == "rejected", r
+assert r["dialect"] == "shell", r
 assert "sorryAx" in r["axioms"], r
 PY
 

@@ -84,11 +84,25 @@ def run (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 2
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := o.module }] {}
-  let spec ← match evalSpec env o.decl with
-    | .ok s => pure s
+  let some info := env.find? o.decl
+    | IO.eprintln s!"difftest: {o.decl} not found in {o.module}"; return 2
+  -- The site's name and the model of the hole, for each kind of site specification.
+  let site : Except String (String × Option (List Char → Answer)) :=
+    if info.type == mkConst ``SiteSpec then
+      (evalSpec env o.decl).map fun spec =>
+        (spec.name, spec.holes[o.hole]?.map fun (g, _) => modelAnswer g)
+    else if info.type == mkConst ``Shell.SiteSpec then
+      (evalAs (Core.Spec Shell.lang) env o.decl).map fun spec =>
+        (spec.name, spec.holes[o.hole]?.map fun (g, _) => coreModelAnswer g)
+    else if info.type == mkConst ``Html.SiteSpec then
+      (evalAs (Core.Spec Html.lang) env o.decl).map fun spec =>
+        (spec.name, spec.holes[o.hole]?.map fun (g, _) => coreModelAnswer g)
+    else .error "not a site specification"
+  let (name, model) ← match site with
+    | .ok r => pure r
     | .error e => IO.eprintln s!"difftest: cannot evaluate {o.decl}: {e}"; return 2
-  let some (guard, _) := spec.holes[o.hole]?
-    | IO.eprintln s!"difftest: {spec.name} has no hole {o.hole}"; return 2
+  let some model := model
+    | IO.eprintln s!"difftest: {name} has no hole {o.hole}"; return 2
   let some cmd := o.command.head? | return 2
   let child ← IO.Process.spawn
     { cmd, args := o.command.tail.toArray, stdin := .piped, stdout := .piped, stderr := .inherit }
@@ -106,7 +120,7 @@ def run (args : List String) : IO UInt32 := do
       | .ok a => pure a
       | .error e => IO.eprintln s!"difftest: {e}"; return 2
     tested := tested + 1
-    let model := modelAnswer guard v
+    let model := model v
     if real != model then
       mismatches := mismatches + 1
       IO.println s!"MISMATCH  input {repr (str v)}"
@@ -114,7 +128,7 @@ def run (args : List String) : IO UInt32 := do
       IO.println s!"    real:  {answerText real}"
       if mismatches ≥ o.maxMismatches then break
   stdin.flush
-  IO.println s!"difftest: {spec.name}, hole {o.hole}: {tested} inputs, {mismatches} mismatches (seed {o.seed})"
+  IO.println s!"difftest: {name}, hole {o.hole}: {tested} inputs, {mismatches} mismatches (seed {o.seed})"
   return if mismatches == 0 then 0 else 1
 
 end LangSec.Check.DiffTest
