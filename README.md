@@ -12,8 +12,11 @@ Status:
   proof that every table passing a decidable check is safe for string literals
   (`Table.stringSafe`), and real-world tables with proofs and counterexamples
   (`LangSec/Encoder/Examples.lean`, `LangSecTest/Encoder/Table.lean`);
+- done: validators for number contexts (`LangSec/Validator/Number.lean`): the
+  `NumSafe` property, a digits validator proved safe, and a proof that a number
+  context without a validator is unsafe;
 - not done yet: arbitrary-function encoders beyond the `StringSafe` definition,
-  validators, query sites, `lake exe check`, the differential test, the agent
+  query sites, `lake exe check`, the differential test, the agent
   skill, the demos.
 
 ## Build
