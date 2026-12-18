@@ -146,8 +146,10 @@ does not name the hole's place (the analysis finds it):
 | nothing | `.raw` |
 
 Ready-made tables: `Shell.sqEscape` (inside `'...'`), `Shell.dqEscape` (inside
-`"..."`), `Html.pyHtmlEscape`, `Html.pyHtmlEscapeNoQuote`, `Html.htmlEscape`
-(Spring's `HtmlUtils.htmlEscape`), and the OWASP Java Encoder's `Encode.forHtml`,
+`"..."`), `Html.pyHtmlEscape`, `Html.pyHtmlEscapeNoQuote`, `Html.htmlEscape` (Spring's
+`HtmlUtils.htmlEscape(s, "UTF-8")`), `Html.springHtmlEscape` (Spring's
+`HtmlUtils.htmlEscape(s)` without an encoding, which also writes named
+references such as `&auml;`), and the OWASP Java Encoder's `Encode.forHtml`,
 `forHtmlContent` and `forHtmlAttribute` as `Html.owaspForHtml`,
 `Html.owaspForHtmlContent` and `Html.owaspForHtmlAttribute`. Use the one for the
 function the code calls, even where another would also be safe.
