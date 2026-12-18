@@ -14,10 +14,16 @@ name = "LangSec"
 [[lean_lib]]
 name = "LangSecTest"
 
+# Specifications that `lake exe check` must reject; see scripts/test-check.sh.
+# Not a default target: they contain `sorry` on purpose.
+[[lean_lib]]
+name = "CheckFixtures"
+
 # Reports, for each query site, whether it is proved safe or has a counterexample.
 [[lean_exe]]
 name = "check"
 root = "LangSec.Check.Main"
+supportInterpreter = true
 
 # Fails if any declaration in `LangSec` depends on `sorry` or a non-standard axiom.
 [[lean_exe]]

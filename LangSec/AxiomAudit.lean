@@ -1,5 +1,6 @@
 import Lean
 import LangSec
+import LangSec.Check.Axioms
 
 /-!
 # `lake exe axiom-audit`
@@ -9,9 +10,6 @@ depends on `sorry` or on an axiom other than Lean's standard ones.
 -/
 
 open Lean
-
-/-- The axioms a proof in this package may use. -/
-def allowedAxioms : List Name := [``propext, ``Quot.sound, ``Classical.choice]
 
 /-- Whether `mod` is `LangSec` or one of its submodules, excluding the audit tools themselves. -/
 def isAuditedModule (mod : Name) : Bool :=
@@ -29,9 +27,7 @@ def main : IO UInt32 := do
     unless isAuditedModule mod do continue
     if declName.isInternal then continue
     count := count + 1
-    let (axioms, _) ← (collectAxioms declName : CoreM (Array Name)).toIO
-      { fileName := "<axiom-audit>", fileMap := default } { env }
-    let forbidden := axioms.filter (!allowedAxioms.contains ·)
+    let forbidden ← LangSec.Check.forbiddenAxioms env declName
     unless forbidden.isEmpty do
       bad := bad.push (declName, forbidden)
   for (declName, axioms) in bad do

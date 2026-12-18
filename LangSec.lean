@@ -6,3 +6,5 @@ import LangSec.Validator.Number
 import LangSec.Site
 import LangSec.Examples.Encoders
 import LangSec.Examples.Sites
+import LangSec.Spec
+import LangSec.Examples.Specs

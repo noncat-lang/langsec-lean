@@ -20,8 +20,10 @@ Status:
   confinement: the query lexes to the skeleton with each hole filled by its value.
   `LangSec/Examples/Sites.lean` proves a two-hole query injection-free for all
   values;
-- not done yet: `lake exe check`, the differential test, the agent skill, the
-  demos.
+- done: `lake exe check` (`LangSec/Check/Main.lean`) for site specifications
+  (`LangSec/Spec.lean`), with `verdict_sound` proving that a `proved` verdict
+  means syntactic confinement;
+- not done yet: the differential test, the agent skill, the demos.
 
 ## Build
 
@@ -29,6 +31,28 @@ Status:
 lake build --wfail       # builds and runs the tests; warnings (including `sorry`) fail the build
 lake exe axiom-audit     # fails if any LangSec declaration uses sorry or a non-standard axiom
 ```
+
+## Checking a program's query sites
+
+Describe each query-building site as a `LangSec.SiteSpec` in a Lean module, build
+it, and run the checker on it:
+
+```sh
+lake build MyModel
+lake exe check MyModel          # or: lake exe check --json MyModel
+```
+
+Each site is reported as `PROVED`, `COUNTEREXAMPLE` (with the value, the query
+and its tokens), `NOT PROVED` (with the reason) or `REJECTED` (its proofs use
+`sorry` or a non-standard axiom). The exit code is 0 only if every site is
+proved. See `LangSec/Examples/Specs.lean` for one example of each verdict:
+
+```sh
+lake exe check LangSec.Examples.Specs
+```
+
+The checker computes the verdict by running `SiteSpec.verdict` as compiled code;
+`SiteSpec.verdict_sound` is the theorem about that function.
 
 Lean version: see `lean-toolchain`. No Mathlib, no Batteries; the only
 dependency is `plausible`, for random counterexample search.

@@ -16,3 +16,5 @@ jobs:
           lint: false
       - name: Axiom audit (no sorry, only standard axioms)
         run: lake exe axiom-audit
+      - name: Test lake exe check
+        run: scripts/test-check.sh
