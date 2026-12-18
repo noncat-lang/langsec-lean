@@ -1,6 +1,7 @@
 import Lean
 import LangSec
 import LangSec.Check.Axioms
+import LangSec.Check.Eval
 
 /-!
 # `lake exe check`
@@ -107,12 +108,6 @@ def report (decl : Name) (s : SiteSpec) (forbidden : Array Name) : Report :=
         status := "not-proved"
         details := [reason]
         fields := [("reason", Json.str reason)] }
-
-unsafe def evalSpecUnsafe (env : Environment) (n : Name) : Except String SiteSpec :=
-  env.evalConst SiteSpec {} n
-
-@[implemented_by evalSpecUnsafe]
-opaque evalSpec (env : Environment) (n : Name) : Except String SiteSpec
 
 def usage : String :=
   "usage: lake exe check [--json] Module...\n" ++

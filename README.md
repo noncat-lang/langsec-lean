@@ -23,7 +23,9 @@ Status:
 - done: `lake exe check` (`LangSec/Check/Main.lean`) for site specifications
   (`LangSec/Spec.lean`), with `verdict_sound` proving that a `proved` verdict
   means syntactic confinement;
-- not done yet: the differential test, the agent skill, the demos.
+- done: `lake exe difftest` (`LangSec/Check/DiffTest.lean`), which compares a
+  hole's real encoder or validator with its Lean model;
+- not done yet: the agent skill, the demos.
 
 ## Build
 
@@ -53,6 +55,23 @@ lake exe check LangSec.Examples.Specs
 
 The checker computes the verdict by running `SiteSpec.verdict` as compiled code;
 `SiteSpec.verdict_sound` is the theorem about that function.
+
+## Testing the model against the real code
+
+A specification is only as good as its translation of the code. `lake exe
+difftest` runs the real encoder or validator of one hole and its Lean model on
+the same inputs (biased towards quotes, backslashes, NUL, non-ASCII text and
+non-ASCII digits) and reports every difference:
+
+```sh
+lake exe difftest MyModel MyModel.mySite 0 -- python3 adapter.py
+```
+
+The adapter is a small program in the target language that calls the real
+function. It reads `{"input": "..."}` lines on stdin and answers each with
+`{"output": "..."}` (an encoder) or `{"accept": true|false}` (a validator) on
+stdout. See `tests/difftest/` for adapters, and `LangSec/Check/DiffTest.lean`
+for the options (`--count`, `--seed`, `--max-mismatches`).
 
 Lean version: see `lean-toolchain`. No Mathlib, no Batteries; the only
 dependency is `plausible`, for random counterexample search.

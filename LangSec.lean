@@ -8,3 +8,4 @@ import LangSec.Examples.Encoders
 import LangSec.Examples.Sites
 import LangSec.Spec
 import LangSec.Examples.Specs
+import LangSec.DiffTest

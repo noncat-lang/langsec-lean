@@ -1,6 +1,6 @@
 name = "langsec"
 version = "0.1.0"
-defaultTargets = ["LangSec", "LangSecTest", "check", "axiom-audit"]
+defaultTargets = ["LangSec", "LangSecTest", "check", "difftest", "axiom-audit"]
 
 [[require]]
 name = "plausible"
@@ -23,6 +23,12 @@ name = "CheckFixtures"
 [[lean_exe]]
 name = "check"
 root = "LangSec.Check.Main"
+supportInterpreter = true
+
+# Compares a hole's real encoder or validator with its Lean model.
+[[lean_exe]]
+name = "difftest"
+root = "LangSec.Check.DiffTest"
 supportInterpreter = true
 
 # Fails if any declaration in `LangSec` depends on `sorry` or a non-standard axiom.

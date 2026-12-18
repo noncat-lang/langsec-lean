@@ -18,3 +18,5 @@ jobs:
         run: lake exe axiom-audit
       - name: Test lake exe check
         run: scripts/test-check.sh
+      - name: Test lake exe difftest
+        run: scripts/test-difftest.sh
