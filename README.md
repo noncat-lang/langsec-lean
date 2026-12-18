@@ -15,9 +15,13 @@ Status:
 - done: validators for number contexts (`LangSec/Validator/Number.lean`): the
   `NumSafe` property, a digits validator proved safe, and a proof that a number
   context without a validator is unsafe;
-- not done yet: arbitrary-function encoders beyond the `StringSafe` definition,
-  query sites, `lake exe check`, the differential test, the agent
-  skill, the demos.
+- done: query sites (`LangSec/Site.lean`): `analyze` works out the context of
+  every hole from the lexer model, and `analyze_sound` proves syntactic
+  confinement: the query lexes to the skeleton with each hole filled by its value.
+  `LangSec/Examples/Sites.lean` proves a two-hole query injection-free for all
+  values;
+- not done yet: `lake exe check`, the differential test, the agent skill, the
+  demos.
 
 ## Build
 

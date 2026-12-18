@@ -8,7 +8,7 @@ Real-world escapers as tables. For each one, the safe cases are proved here with
 cases, with their counterexamples, are in `LangSecTest/Encoder/Table.lean`.
 -/
 
-namespace LangSec.Encoder.Examples
+namespace LangSec.Examples
 
 open LangSec.Sql LangSec.Encoder
 
@@ -46,4 +46,4 @@ theorem quoteDoubling_postgres_lex (v : List Char) (hv : Dialect.postgres.validV
     lexList .postgres (['\''] ++ quoteDoubling.encode v ++ ['\'']) = .ok [.str v] :=
   Table.lex_quoted (by decide) (by decide) v hv
 
-end LangSec.Encoder.Examples
+end LangSec.Examples

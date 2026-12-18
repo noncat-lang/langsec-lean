@@ -73,8 +73,8 @@ def strRun (d : Dialect) (q : Char) : SMode → List Char → Option (SMode × L
       | some (m'', out) => some (m'', out ++ δ)
 
 theorem step_of_strStep {d : Dialect} {q : Char} {m m' : SMode} {c : Char} {δ : List Char}
-    (h : strStep d q m c = some (m', δ)) (toks : List Token) (acc : List Char) :
-    step d ⟨toks, m.toMode q acc⟩ c = .ok ⟨toks, m'.toMode q (δ ++ acc)⟩ := by
+    (h : strStep d q m c = some (m', δ)) (acc : List Char) :
+    step d (m.toMode q acc) c = .ok ([], m'.toMode q (δ ++ acc)) := by
   unfold strStep at h
   unfold step
   by_cases hn : (d == .postgres && c == '\x00') = true
@@ -133,8 +133,7 @@ theorem run_of_strRun {d : Dialect} {q : Char} :
       · rename_i m₂ out₂ hr
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        simp only [run, step_of_strStep hs toks acc]
-        show run d ⟨toks, m₁.toMode q (δ ++ acc)⟩ cs = _
+        simp only [run, step_of_strStep hs acc, List.nil_append]
         rw [ih hr toks (δ ++ acc), List.append_assoc]
 
 /-- The security property of an encoder for string literals delimited by `q`: for every
@@ -152,15 +151,14 @@ theorem lex_quoted_of_stringSafe {d : Dialect} {q : Char} {enc : List Char → L
     lexList d ([q] ++ enc v ++ [q]) = .ok [.str v] := by
   have hopen : run d State.init [q] = .ok ⟨[], .str q []⟩ := by
     cases d <;> simp [Dialect.stringQuotes] at hq <;> rcases hq with rfl | rfl <;> rfl
-  have hclose : step d ⟨[], .str q v.reverse⟩ q = .ok ⟨[], .strQuote q v.reverse⟩ := by
+  have hclose : run d ⟨[], .str q v.reverse⟩ [q] = .ok ⟨[], .strQuote q v.reverse⟩ := by
     cases d <;> simp [Dialect.stringQuotes] at hq <;> rcases hq with rfl | rfl <;> rfl
   unfold lexList
   rw [List.append_assoc, run_append, hopen]
-  show (run d ⟨[], .str q []⟩ (enc v ++ [q]) >>= finish d) = _
+  simp only
   rw [run_append, hs v hv [] [], List.append_nil]
-  show (run d ⟨[], .str q v.reverse⟩ [q] >>= finish d) = _
-  simp only [run, hclose]
-  show finish d ⟨[], .strQuote q v.reverse⟩ = _
-  simp [finish]
+  simp only
+  rw [hclose]
+  simp [finish, finishMode]
 
 end LangSec.Sql

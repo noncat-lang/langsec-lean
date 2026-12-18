@@ -1,16 +1,16 @@
-import LangSec.Encoder.Examples
+import LangSec.Examples.Encoders
 
 /-!
 # Tests for table encoders
 
-The safe cases are theorems in `LangSec/Encoder/Examples.lean`. Here: the unsafe
+The safe cases are theorems in `LangSec.Examples.lean`. Here: the unsafe
 cases. For each, `violation` names the character the check fails on, and lexing
 the attack shows what goes wrong.
 -/
 
 namespace LangSecTest.Encoder
 
-open LangSec.Sql LangSec.Encoder LangSec.Encoder.Examples
+open LangSec.Sql LangSec.Encoder LangSec.Examples
 
 /-- Lex `q ++ encode v ++ q`. -/
 def lexQuoted (d : Dialect) (q : Char) (t : Table) (v : String) :

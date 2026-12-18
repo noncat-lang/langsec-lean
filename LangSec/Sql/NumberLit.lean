@@ -34,14 +34,13 @@ theorem NumSafe.mono {d : Dialect} {a b : List Char → Bool}
 /-- The ASCII digits. -/
 def digitChars : List Char := ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']
 
-theorem step_start_digit {d : Dialect} {c : Char} (hc : c ∈ digitChars) (toks : List Token) :
-    step d ⟨toks, .start⟩ c = .ok ⟨toks, .num .int [c]⟩ := by
+theorem step_start_digit {d : Dialect} {c : Char} (hc : c ∈ digitChars) :
+    step d .start c = .ok ([], .num .int [c]) := by
   simp only [digitChars, List.mem_cons, List.not_mem_nil, or_false] at hc
   cases d <;> rcases hc with h | h | h | h | h | h | h | h | h | h <;> subst h <;> rfl
 
-theorem step_int_digit {d : Dialect} {c : Char} (hc : c ∈ digitChars) (toks : List Token)
-    (acc : List Char) :
-    step d ⟨toks, .num .int acc⟩ c = .ok ⟨toks, .num .int (c :: acc)⟩ := by
+theorem step_int_digit {d : Dialect} {c : Char} (hc : c ∈ digitChars) (acc : List Char) :
+    step d (.num .int acc) c = .ok ([], .num .int (c :: acc)) := by
   simp only [digitChars, List.mem_cons, List.not_mem_nil, or_false] at hc
   cases d <;> rcases hc with h | h | h | h | h | h | h | h | h | h <;> subst h <;> rfl
 
@@ -52,8 +51,7 @@ theorem run_int_digits {d : Dialect} (toks : List Token) :
   | c :: cs, acc, h => by
     have hc : c ∈ digitChars := h c (List.mem_cons_self ..)
     have hcs : ∀ x ∈ cs, x ∈ digitChars := fun x hx => h x (List.mem_cons_of_mem _ hx)
-    simp only [run, step_int_digit hc]
-    show run d ⟨toks, .num .int (c :: acc)⟩ cs = _
+    simp only [run, step_int_digit hc, List.nil_append]
     rw [run_int_digits toks cs (c :: acc) hcs]
     simp
 
@@ -63,8 +61,7 @@ theorem run_start_digits {d : Dialect} (toks : List Token) {c : Char} {cs : List
     run d ⟨toks, .start⟩ (c :: cs) = .ok ⟨toks, .num .int (c :: cs).reverse⟩ := by
   have hc : c ∈ digitChars := h c (List.mem_cons_self ..)
   have hcs : ∀ x ∈ cs, x ∈ digitChars := fun x hx => h x (List.mem_cons_of_mem _ hx)
-  simp only [run, step_start_digit hc]
-  show run d ⟨toks, .num .int [c]⟩ cs = _
+  simp only [run, step_start_digit hc, List.nil_append]
   rw [run_int_digits toks cs [c] hcs]
   simp
 
