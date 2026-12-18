@@ -41,6 +41,7 @@ if got != expected:
     print(f"FAIL check: {got}, expected {expected}")
     sys.exit(1)
 PY
-lake exe difftest --count 200 GitConsumer GitConsumer.archive 0 -- \
-  python3 "$root/tests/difftest/shlex_quote.py" >/dev/null
+lake exe difftest GitConsumer GitConsumer.archive 0 -- \
+  python3 "$root/tests/difftest/shlex_quote.py" >/dev/null \
+  || { echo "FAIL difftest GitConsumer.archive"; exit 1; }
 echo "git consumer: all outcomes as expected"

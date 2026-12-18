@@ -10,11 +10,11 @@ commit under test>`. One site per target.
 
 namespace GitConsumer
 
-open LangSec LangSec.Sql LangSec.Encoder LangSec.Shell LangSec.Html
+open LangSec LangSec.Core LangSec.Sql LangSec.Encoder
 
 def quoteDoubling : Table := .ofStrings [('\'', "''")]
 
-def findUser : SiteSpec where
+def findUser : LangSec.SiteSpec where
   name := "git consumer: findUser"
   dialect := .postgres
   pre := "SELECT * FROM users WHERE name = '"
@@ -23,7 +23,7 @@ def findUser : SiteSpec where
 def archive : Shell.SiteSpec where
   name := "git consumer: archive"
   pre := "tar -czf "
-  holes := [(.encoder .none shlexQuote shlexQuote_none, " /srv/data")]
+  holes := [(.encoder .none Shell.shlexQuote Shell.shlexQuote_none, " /srv/data")]
 
 def banner : Html.SiteSpec where
   name := "git consumer: banner"

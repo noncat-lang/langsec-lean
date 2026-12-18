@@ -65,3 +65,7 @@ jobs:
         run: scripts/test-demos.sh
       - name: Integration test (LangSec as a dependency)
         run: scripts/test-consumer.sh
+      - name: Integration test (LangSec by git URL, this commit)
+        env:
+          LANGSEC_GIT_URL: ${{ github.event.pull_request.head.repo.clone_url || format('{0}/{1}', github.server_url, github.repository) }}
+        run: scripts/test-git-consumer.sh "${{ github.event.pull_request.head.sha || github.sha }}"
