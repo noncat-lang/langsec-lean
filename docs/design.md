@@ -121,9 +121,9 @@ by the agent in the target language and proved via their Lean model.
 ## 8. Dependencies and conventions
 
 - Lean pinned to the current stable release via `lean-toolchain`.
-- No Mathlib, no Batteries. `Plausible` for random search only if it works
-  without Mathlib; otherwise a small random generator of our own, which the
-  differential test needs anyway.
+- No dependencies beyond Lean itself: no Mathlib, no Batteries, no
+  `Plausible`. Random inputs come from a small generator of our own
+  (`LangSec/DiffTest.lean`).
 - Namespace `LangSec`, modules such as `LangSec.Sql.Lexer`,
   `LangSec.Encoder.Table`, `LangSec.Site`. Later targets go to
   `LangSec.Shell` and `LangSec.Html`.
