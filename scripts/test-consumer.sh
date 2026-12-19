@@ -37,7 +37,8 @@ owasp_sha256=ba5c062ba4c2906bae089eecf72a546bc2d285f645115e61eb42cd814ce29b01
 owasp_jar=".lake/jars/encoder-$owasp_version.jar"
 if [ ! -f "$owasp_jar" ]; then
   mkdir -p .lake/jars
-  curl -fsSL -o "$owasp_jar.tmp" \
+  # Maven Central sometimes answers 429 (too many requests): retry with a pause.
+  curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$owasp_jar.tmp" \
     "https://repo1.maven.org/maven2/org/owasp/encoder/encoder/$owasp_version/encoder-$owasp_version.jar" \
     || { echo "FAIL download of the OWASP Java Encoder"; exit 1; }
   mv "$owasp_jar.tmp" "$owasp_jar"
