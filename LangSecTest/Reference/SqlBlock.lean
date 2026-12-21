@@ -5,8 +5,7 @@ import LangSecTest.Reference.Sql.Lexer
 /-!
 # The SQL blocks against the version 1 SQL model
 
-Allowed difference (see `LangSec/Fmt/Blocks/Sql.lean`): PostgreSQL block comments
-nested deeper than `maxDepth`, which the block rejects.
+No allowed differences: PostgreSQL block comments nest to any depth in both.
 -/
 
 namespace LangSecTest.Reference.SqlBlock
@@ -27,9 +26,7 @@ def oracle (d : LangSec.Sql.Dialect) (t : List Char) : Result :=
   | .ok ts => .ok (ts.map mapTok)
   | .error e => .error (reprStr e)
 
-def allowed (_ : List Char) : Result → Result → Bool
-  | .error e, .ok _ => (e.splitOn "nested too deep").length > 1
-  | _, _ => false
+def allowed (_ : List Char) : Result → Result → Bool := fun _ _ => false
 
 def alpha : List Char :=
   ['\'', '"', '`', '\\', '-', '/', '*', '#', '$', '?', '.', 'e', '1', '\n', '\r', ' ', '\x00',
@@ -37,7 +34,14 @@ def alpha : List Char :=
 
 def pgCases (n count : Nat) : List (List Char) :=
   texts Sql.postgres alpha n count ++
-    ["/*/*/*/*/*/*/*/* */*/*/*/*/*/*/*/", "/*/*/*/*/*/*/*/*/* */*/*/*/*/*/*/*/*/"].map String.toList
+    (["/*/*/*/*/*/*/*/* */*/*/*/*/*/*/*/", "/*/*/*/*/*/*/*/*/* */*/*/*/*/*/*/*/*/",
+      "SELECT /* a /* b */ c */ 1", "/* /* */", "/* */ */", "/**/*/"].map String.toList) ++
+    -- Deep nesting, balanced and not.
+    [30, 100].flatMap fun k =>
+      let o := List.replicate k "/*" |> String.join
+      let c := List.replicate k "*/" |> String.join
+      [s!"SELECT {o} x {c} 1", s!"{o} x {String.join (List.replicate (k - 1) "*/")}",
+       s!"{o}{c}*/"].map String.toList
 def myCases (n count : Nat) : List (List Char) := texts Sql.mysql alpha n count (seed := 2)
 
 def diffs (n count : Nat) : List Diff :=
