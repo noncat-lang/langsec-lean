@@ -480,6 +480,9 @@ The acceptance examples are in `LangSec/Examples/AdHoc.lean`
 | the same, non-empty list | proved |
 | `String.join` / Java `split(",")`, fields without `,` | counterexample: an empty last field is dropped |
 | the same, non-empty fields | proved |
+| `", ".join` / Python `split(", ")`, raw | counterexample |
+| the same, names without `", "`, non-empty list (Python and Java) | proved |
+| `"--".join` / `split("--")`, parts without `--` | counterexample: a part ending in `-` moves the split |
 | `csv.writer` / `csv.reader`, rows and fields | proved |
 | a report line without a reader, format assumed | counterexample, with the assumption and lint hints |
 | the same, no contract | not proved (no contract), exit code 1 |
@@ -532,8 +535,9 @@ counterexample that the real system confirms:
   `Fmt.build`, without a literal table, takes the kernel minutes for thousands of
   states (HTML: seven minutes, against a second with the literal); store it with
   `states_of%` as the built-in blocks do (§10).
-* **Separators of one character.** `Py.split` and `Java.split` take a character;
-  `split(", ")` and regular-expression separators are not in the catalogue.
+* **Regular-expression separators** (`re.split`, Java's `split` with a pattern)
+  are not in the catalogue; literal separators of any length are (`Py.splitOn`,
+  `Java.splitOn`).
 * **The catalogue is small**: coreutils lines and NUL records, Python `split`,
   `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`, JSON
   (`json.loads`, `JSON.parse`) with `json.dumps(s)`, `json.dumps(s,

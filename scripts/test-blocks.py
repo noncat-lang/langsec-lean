@@ -11,6 +11,8 @@ checks each against the real consumer or encoder:
   py.splitlines     text.splitlines()
   py.csv            csv.reader(io.StringIO(text, newline=""))
   java.split,       text.split(",") in Java (compiled from scripts/BlockSplit.java)
+  py.split[S]       text.split(S), a separator of several characters
+  java.split[S]     text.split(S) in Java
   json              json.loads(text) (the tokens of the value, keys in order) and
                     JSON.parse(text) in Node (scripts/BlockJson.js: accepted, same value)
   py.csvfield       csv.writer(...).writerow([v, v]) (QUOTE_MINIMAL)
@@ -20,6 +22,9 @@ checks each against the real consumer or encoder:
   py.json.dumps     json.dumps(v, ensure_ascii=False)
   py.json.dumps.ascii  json.dumps(v) (the default ensure_ascii=True)
   js.stringify      JSON.stringify(v) in Node
+
+  py.notin[S]       S not in v (a validator)
+  py.notin+[S]      v and S not in v
 
 A case the model rejects is only counted. Exit status 1 if any case differs.
 """
@@ -116,9 +121,9 @@ class Java:
         src = os.path.join(HERE, "BlockSplit.java")
         subprocess.run(["javac", "-d", self.dir, src], check=True)
 
-    def split_all(self, texts):
+    def split_all(self, texts, sep=","):
         data = "".join(t.encode("utf-8").hex() + "\n" for t in texts)
-        r = subprocess.run(["java", "-cp", self.dir, "BlockSplit"], input=data.encode(),
+        r = subprocess.run(["java", "-cp", self.dir, "BlockSplit", sep], input=data.encode(),
                            capture_output=True, check=True)
         out = []
         for line in r.stdout.decode().split("\n")[:-1]:
@@ -153,7 +158,7 @@ def main():
             print(f"MISMATCH {json.dumps(c, ensure_ascii=False)}\n  real: {got!r}")
 
     for c in cases:
-        key = c.get("block") or c.get("encoder")
+        key = c.get("block") or c.get("encoder") or c.get("validator")
         counted[key] = counted.get(key, 0) + 1
         if c.get("expect") == "reject":
             rejected[key] = rejected.get(key, 0) + 1
@@ -187,6 +192,12 @@ def main():
                     fail(c, real)
             elif b == "java.split,":
                 java_cases.append(c)
+            elif b.startswith("py.split[") and b.endswith("]"):
+                sep = b[len("py.split["):-1]
+                if t.split(sep) != fields(e):
+                    fail(c, t.split(sep))
+            elif b.startswith("java.split[") and b.endswith("]"):
+                java_cases.append(c)
             elif b == "json":
                 try:
                     real = json_tokens(py_json(t))
@@ -197,6 +208,17 @@ def main():
                 node_cases.append(c)
             else:
                 fail(c, "unknown block")
+        elif "validator" in c:
+            k, v, e = c["validator"], c["value"], c["expect"]
+            if k.startswith("py.notin[") and k.endswith("]"):
+                real = k[len("py.notin["):-1] not in v
+            elif k.startswith("py.notin+[") and k.endswith("]"):
+                real = bool(v) and k[len("py.notin+["):-1] not in v
+            else:
+                fail(c, "unknown validator")
+                continue
+            if real != e:
+                fail(c, real)
         else:
             k, v, e = c["encoder"], c["value"], c["expect"]
             if k == "py.csvfield":
@@ -234,10 +256,16 @@ def main():
 
     if java_cases:
         java = Java()
-        results = java.split_all([c["text"] for c in java_cases])
-        for c, real in zip(java_cases, results):
-            if real != fields(c["expect"]):
-                fail(c, real)
+        by_sep = {}
+        for c in java_cases:
+            b = c["block"]
+            sep = "," if b == "java.split," else b[len("java.split["):-1]
+            by_sep.setdefault(sep, []).append(c)
+        for sep, cs in by_sep.items():
+            results = java.split_all([c["text"] for c in cs], sep)
+            for c, real in zip(cs, results):
+                if real != fields(c["expect"]):
+                    fail(c, real)
 
     if node_cases:
         answers = node([c["text"] if "block" in c else {"stringify": c["value"]}
