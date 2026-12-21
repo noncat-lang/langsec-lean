@@ -19,9 +19,9 @@ there by `json.dumps` with its quotes, or a number checked by a validator.
 ## Fail closed
 
 Errors, never guesses: Python's `NaN`, `Infinity` and `-Infinity` (which `json.loads`
-accepts and `JSON.parse` does not); `\u` escapes of surrogates (a pair stands for one
-character above U+FFFF; neither parser's encoder writes them for such characters,
-`json.dumps(..., ensure_ascii=False)` and `JSON.stringify` write the character itself).
+accepts and `JSON.parse` does not); a `\u` escape of a lone surrogate (both parsers
+accept one, but it is no character). A surrogate pair (`\ud83d\ude00`, as `json.dumps`
+writes a character above U+FFFF) is read as the character.
 
 ## Not modelled
 
@@ -65,6 +65,16 @@ inductive St where
   | esc (c : Option Ctx)
   /-- In a `\uXXXX` escape, `i` digits read. -/
   | hex (c : Option Ctx) (i : Nat)
+  /-- After `\ud`: a surrogate follows if the next digit is `8` to `f`. -/
+  | hexD (c : Option Ctx)
+  /-- In the high surrogate of a pair, `i` digits read. -/
+  | hi (c : Option Ctx) (i : Nat)
+  /-- After a high surrogate: `\` must follow. -/
+  | hiEnd (c : Option Ctx)
+  /-- After a high surrogate and `\`: `u` must follow. -/
+  | hiU (c : Option Ctx)
+  /-- In the low surrogate of a pair, `i` digits read. -/
+  | lo (c : Option Ctx) (i : Nat)
   | num (c : Ctx) (p : NumP)
   /-- In `true`, `false` or `null`, `n` characters read. -/
   | kw (c : Ctx) (w : String) (n : Nat)
@@ -90,7 +100,8 @@ def numPs : List NumP := [.minus, .zero, .int, .fracStart, .frac, .expStart, .ex
 
 def all : List St :=
   ctxs.map .val ++ [.arrFirst, .objFirst, .objKey] ++
-  strCtxs.flatMap (fun c => [.str c, .strEnd c, .esc c] ++ (List.range 4).map (.hex c)) ++
+  strCtxs.flatMap (fun c => [.str c, .strEnd c, .esc c] ++ (List.range 4).map (.hex c) ++
+    [.hexD c, .hi c 2, .hi c 3, .hiEnd c, .hiU c] ++ (List.range 4).map (.lo c)) ++
   ctxs.flatMap (fun c => numPs.map (.num c) ++
     keywords.flatMap fun w => (List.range' 1 w.length).map (.kw c w)) ++
   ctxs.map .after ++ [.afterKey, .bad]
@@ -191,9 +202,36 @@ def state : St → SState St
       dflt := .fail "invalid escape", atEnd := .fail "unterminated string" }
   | .hex c i =>
     { name := s!"in a \\u escape, {i} digits read", kind := some "str", hole := false,
-      rules := [(hexDigits,
-        if i < 3 then .go [] (.buffer 4) (.hex c (i + 1)) else .go [] (.flushWith 0) (.str c))],
+      rules := (if i = 0 then [(['d', 'D'], .go [] (.buffer 8) (.hexD c))] else []) ++
+        [(hexDigits,
+          if i < 3 then .go [] (.buffer 8) (.hex c (i + 1)) else .go [] .flushU (.str c))],
       dflt := .fail "invalid \\u escape", atEnd := .fail "unterminated string" }
+  | .hexD c =>
+    { name := "in a \\u escape, after d", kind := some "str", hole := false,
+      rules := [("01234567".toList, .go [] (.buffer 8) (.hex c 2)),
+        ("89abAB".toList, .go [] (.buffer 8) (.hi c 2)),
+        ("cdefCDEF".toList, .fail "a low surrogate without a high one")],
+      dflt := .fail "invalid \\u escape", atEnd := .fail "unterminated string" }
+  | .hi c i =>
+    { name := s!"in a high surrogate, {i} digits read", kind := some "str", hole := false,
+      rules := [(hexDigits, .go [] (.buffer 8) (if i < 3 then .hi c (i + 1) else .hiEnd c))],
+      dflt := .fail "invalid \\u escape", atEnd := .fail "unterminated string" }
+  | .hiEnd c =>
+    { name := "after a high surrogate", kind := some "str", hole := false,
+      rules := [(['\\'], .go [] .drop (.hiU c))],
+      dflt := .fail "a high surrogate without a low one", atEnd := .fail "unterminated string" }
+  | .hiU c =>
+    { name := "after a high surrogate and \\", kind := some "str", hole := false,
+      rules := [(['u'], .go [] .drop (.lo c 0))],
+      dflt := .fail "a high surrogate without a low one", atEnd := .fail "unterminated string" }
+  | .lo c i =>
+    { name := s!"in a low surrogate, {i} digits read", kind := some "str", hole := false,
+      rules := [((match i with
+          | 0 => ['d', 'D']
+          | 1 => "cdefCDEF".toList
+          | _ => hexDigits),
+        if i < 3 then .go [] (.buffer 8) (.lo c (i + 1)) else .go [] .flushU2 (.str c))],
+      dflt := .fail "a high surrogate without a low one", atEnd := .fail "unterminated string" }
   | .num c p => numState c p
   | .kw c w n =>
     if n < w.length then
@@ -226,27 +264,13 @@ def state : St → SState St
       rules := [(ws ++ structural ++ ['"', '\\'], .fail "not a JSON value")],
       dflt := .keep .bad, atEnd := .fail "not a JSON value" }
 
-/-- The value of a hex digit. -/
-def hexVal (c : Char) : Nat :=
-  if '0' ≤ c ∧ c ≤ '9' then c.toNat - 48
-  else if 'a' ≤ c ∧ c ≤ 'f' then c.toNat - 87
-  else c.toNat - 55
-
-/-- `\uXXXX`: the character, unless it is a surrogate. -/
-def decodeU (cs : List Char) : Option (List Char) :=
-  let n := cs.foldl (fun n c => 16 * n + hexVal c) 0
-  if cs.length = 4 ∧ cs.all hexDigits.contains ∧ !(0xD800 ≤ n ∧ n ≤ 0xDFFF) then
-    some [Char.ofNat n]
-  else none
-
 /-- `document`, with the state table still to be built. -/
 def documentBuilt : Desc :=
   { build "JSON" all (.val .top) state with
     attacks := ["\",\"admin\":true,\"x\":\"", "\\", "\\\"", "1,\"admin\":true", "1}", "\n", "\\u0022", "01", "1 1"]
     sample := "a"
     -- Every document has `op` tokens; an injected literal (`"admin": true`) shows.
-    markers := ["lit"]
-    decoders := [decodeU] }
+    markers := ["lit"] }
 
 set_option maxRecDepth 100000 in
 /-- A JSON document (RFC 8259), as `json.loads` and `JSON.parse` read it; the state
@@ -270,15 +294,25 @@ def escapeTable : Table where
   subst := []
 
 /-- `json.dumps(s, ensure_ascii=False)` for a string `s`, quotes included: a value
-position. (`json.dumps(s)` with the default `ensure_ascii=True` also escapes every
-non-ASCII character, which a replacement table cannot list; it is not in the catalogue.) -/
+position. -/
 def pyDumps : Guard := .branches [{ pre := ['"'], codec := .table escapeTable, post := ['"'] }]
+
+/-- The escapes of `json.dumps(s)` with the default `ensure_ascii=True`: those of
+`escapeTable`, `DEL` as `\u007f`, and every character outside ASCII as `\uXXXX`
+(lowercase), above U+FFFF as a surrogate pair. -/
+def asciiCodec : Codec := .uescape { escapeTable with entries := escapeTable.entries ++ [('\x7f', "\\u007f".toList)] }
+
+/-- `json.dumps(s)` (the default `ensure_ascii=True`) for a string `s`, quotes included. -/
+def pyDumpsAscii : Guard := .branches [{ pre := ['"'], codec := asciiCodec, post := ['"'] }]
 
 /-- `JSON.stringify(s)` for a string `s`, quotes included. -/
 def jsStringify : Guard := pyDumps
 
 /-- Inside quotes that the constant text writes: the escaping without the quotes. -/
 def escapeInString : Guard := .table escapeTable
+
+/-- `json.dumps(s)[1:-1]` (`ensure_ascii=True`) inside quotes the constant text writes. -/
+def escapeInStringAscii : Guard := .branches [{ codec := asciiCodec }]
 
 /-- A JSON integer as a validator accepts it: `0`, or digits without a leading zero,
 optionally negative (`-?(0|[1-9][0-9]*)`). -/

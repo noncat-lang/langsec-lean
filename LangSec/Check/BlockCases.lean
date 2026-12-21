@@ -39,7 +39,9 @@ def blocks : List (String × Desc × List Char) :=
 /-- Texts for the JSON block beyond the generated ones: escapes, numbers, deep nesting. -/
 def jsonTexts : List String :=
   ["{\"a\": [1, -2.5e3, true, null, {\"b\": \"x\\u00e9\\n\"}], \"c\": {}}",
-   "\"\\u0041\\u00e9\\u20ac\"", "\"\\ud83d\\ude00\"", "\"\\ud800\"", "\"\\/\\b\\f\\r\\t\"",
+   "\"\\u0041\\u00e9\\u20ac\"", "\"\\ud83d\\ude00\"", "\"\\ud800\"", "\"\\uD83D\\uDE00\"",
+   "\"\\udbff\\udfff\"", "\"\\ud800\\udc00x\"", "\"\\ud83dx\"", "\"\\ud83d\\u0041\"", "\"\\udfff\"",
+   "\"\\ud7ff\\ue000\\uffff\\u0080\"", "\"\\/\\b\\f\\r\\t\"",
    "0", "-0", "01", "1.", ".5", "1e5", "1E+5", "1e-5", "-", "1.5e", "NaN", "Infinity", "-Infinity",
    "true", "tru", "truex", "nul", " [ ] ", "[1,]", "{\"a\":1,}", "{\"a\" 1}", "{1:2}",
    "\"a\u0001b\"", "\"\x7f\"", "\"é😀\"", "[] []", "", " ", "\u00a01"] ++
@@ -67,7 +69,8 @@ def blockCase (id : String) (D : Desc) (t : List Char) : Json :=
 def encoders : List (String × Fmt.Guard) :=
   [("py.csvfield", Py.csvField), ("py.csvonlyfield", Py.csvOnlyField),
    ("py.shlex", Py.shlexQuote), ("coreutils.ls-b", Coreutils.lsB),
-   ("py.json.dumps", Json.pyDumps), ("js.stringify", Json.jsStringify)]
+   ("py.json.dumps", Json.pyDumps), ("py.json.dumps.ascii", Json.pyDumpsAscii),
+   ("js.stringify", Json.jsStringify)]
 
 def encCase (id : String) (g : Fmt.Guard) (v : List Char) : Option Json :=
   if (g.branchFor v).isSome then
@@ -96,7 +99,8 @@ def cases (seed : UInt64) (count : Nat) : List Json := Id.run do
   for t in jsonTexts do
     out := out.push (blockCase "json" Json.document t.toList)
   let values := seedInputs ++ inputs (seed + 3) count ++
-    ["a,b", "a\"b", "a\r\nb", "", " ", "a b", "a\\b", "-x", "\x01\x7f"].map String.toList
+    ["a,b", "a\"b", "a\r\nb", "", " ", "a b", "a\\b", "-x", "\x01\x7f",
+     "é😀€\u0800\uffff\ud7ff\ue000𝄞", "\u0080\u00ff\u0100"].map String.toList
   for (id, g) in encoders do
     for v in values do
       if v.all (· != '\x00') then

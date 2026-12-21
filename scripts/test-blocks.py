@@ -18,6 +18,7 @@ checks each against the real consumer or encoder:
   py.shlex          shlex.quote(v)
   coreutils.ls-b    `ls -b` on a directory with a file named v
   py.json.dumps     json.dumps(v, ensure_ascii=False)
+  py.json.dumps.ascii  json.dumps(v) (the default ensure_ascii=True)
   js.stringify      JSON.stringify(v) in Node
 
 A case the model rejects is only counted. Exit status 1 if any case differs.
@@ -216,6 +217,9 @@ def main():
             elif k == "py.json.dumps":
                 if json.dumps(v, ensure_ascii=False) != e:
                     fail(c, json.dumps(v, ensure_ascii=False))
+            elif k == "py.json.dumps.ascii":
+                if json.dumps(v) != e:
+                    fail(c, json.dumps(v))
             elif k == "js.stringify":
                 node_cases.append(c)
             elif k == "coreutils.ls-b":

@@ -1,5 +1,6 @@
 import LangSec.Core.Lexer
 import LangSec.Core.Table
+import LangSec.Core.UEscape
 
 /-!
 # Contexts: where a value may go
@@ -85,6 +86,12 @@ structure Context (L : Lexer) where
   specials : S → List Char
   plain : ∀ {s c}, holeCtx s = true → valid c = true → c ∉ specials s →
     sub s c = some (after s, [c])
+  /-- Sub-modes in which the lexer reads the escape `uEscape c` back as `c`, for every
+  character `c` outside ASCII, and the sub-mode after the escape. For encoders that
+  write such characters as escapes (`json.dumps` with `ensure_ascii=True`). -/
+  uesc : S → Option S := fun _ => none
+  uesc_ok : ∀ {s s'}, uesc s = some s' → ∀ c, valid c = true → 0x80 ≤ c.toNat →
+    runSub sub s (uEscape c) = some (s', [c]) := by intro _ _ h; simp at h
 
 namespace Context
 
@@ -103,6 +110,17 @@ def subRun : C.S → List Char → Option (C.S × List Char)
       match subRun s' cs with
       | none => none
       | some (s'', out) => some (s'', out ++ δ)
+
+theorem subRun_eq_runSub : ∀ (s : C.S) (cs : List Char), C.subRun s cs = runSub C.sub s cs
+  | _, [] => rfl
+  | s, c :: cs => by
+    simp only [subRun, runSub]
+    cases C.sub s c with
+    | none => rfl
+    | some r =>
+      obtain ⟨s', δ⟩ := r
+      simp only [subRun_eq_runSub s' cs]
+      cases runSub C.sub s' cs <;> simp
 
 variable {C}
 

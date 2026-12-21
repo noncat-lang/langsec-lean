@@ -46,6 +46,76 @@ namespace LangSec.Fmt.Desc
 
 open LangSec.Core Lexer
 
+/-! ## `\u` escapes -/
+
+/-- The value of a hex digit, either case. -/
+def hexVal? (c : Char) : Option Nat :=
+  if '0' ≤ c ∧ c ≤ '9' then some (c.toNat - 48)
+  else if 'a' ≤ c ∧ c ≤ 'f' then some (c.toNat - 87)
+  else if 'A' ≤ c ∧ c ≤ 'F' then some (c.toNat - 55)
+  else none
+
+/-- The number the hex digits `cs` stand for, after the digits of `n`. -/
+def hexNum? : Nat → List Char → Option Nat
+  | n, [] => some n
+  | n, c :: cs =>
+    match hexVal? c with
+    | some v => hexNum? (16 * n + v) cs
+    | none => none
+
+/-- `\uXXXX`, the four hex digits: the character, unless it is a surrogate. -/
+def decodeU4 (cs : List Char) : Option (List Char) :=
+  if cs.length = 4 then
+    match hexNum? 0 cs with
+    | some n => if n < 0xD800 ∨ 0xDFFF < n then some [Char.ofNat n] else none
+    | none => none
+  else none
+
+/-- A surrogate pair `\uD8xx\uDCxx`, its eight hex digits: the character above U+FFFF. -/
+def decodeU8 (cs : List Char) : Option (List Char) :=
+  if cs.length = 8 then
+    match hexNum? 0 (cs.take 4), hexNum? 0 (cs.drop 4) with
+    | some h, some l =>
+      if 0xD800 ≤ h ∧ h ≤ 0xDBFF ∧ 0xDC00 ≤ l ∧ l ≤ 0xDFFF then
+        some [Char.ofNat (0x10000 + (h - 0xD800) * 1024 + (l - 0xDC00))]
+      else none
+    | _, _ => none
+  else none
+
+theorem hexVal?_lower : ∀ d < 16, hexVal? (hexDigitLower d) = some d := by decide
+
+theorem hexNum?_hex4 (m n : Nat) (hn : n < 0x10000) : hexNum? m (hex4 n) = some (65536 * m + n) := by
+  have h1 := hexVal?_lower (n / 4096 % 16) (Nat.mod_lt _ (by omega))
+  have h2 := hexVal?_lower (n / 256 % 16) (Nat.mod_lt _ (by omega))
+  have h3 := hexVal?_lower (n / 16 % 16) (Nat.mod_lt _ (by omega))
+  have h4 := hexVal?_lower (n % 16) (Nat.mod_lt _ (by omega))
+  simp only [hex4, hexNum?, h1, h2, h3, h4, Option.some.injEq]
+  omega
+
+theorem length_hex4 (n : Nat) : (hex4 n).length = 4 := rfl
+
+theorem decodeU4_hex4 {n : Nat} (hn : n < 0x10000) (hs : n < 0xD800 ∨ 0xDFFF < n) :
+    decodeU4 (hex4 n) = some [Char.ofNat n] := by
+  simp only [decodeU4, length_hex4, ↓reduceIte, hexNum?_hex4 0 n hn, Nat.mul_zero, Nat.zero_add]
+  simp [hs]
+
+theorem decodeU8_pair {m : Nat} (hm : m < 0x100000) :
+    decodeU8 (hex4 (0xD800 + m / 1024) ++ hex4 (0xDC00 + m % 1024)) =
+      some [Char.ofNat (0x10000 + m)] := by
+  have hh : 0xD800 + m / 1024 < 0x10000 := by omega
+  have hl : 0xDC00 + m % 1024 < 0x10000 := by omega
+  have ht : (hex4 (0xD800 + m / 1024) ++ hex4 (0xDC00 + m % 1024)).take 4 = hex4 (0xD800 + m / 1024) := by
+    simp [hex4]
+  have hd : (hex4 (0xD800 + m / 1024) ++ hex4 (0xDC00 + m % 1024)).drop 4 = hex4 (0xDC00 + m % 1024) := by
+    simp [hex4]
+  simp only [decodeU8, List.length_append, length_hex4, ht, hd, hexNum?_hex4 0 _ hh,
+    hexNum?_hex4 0 _ hl, Nat.mul_zero, Nat.zero_add]
+  have : 0xD800 ≤ 0xD800 + m / 1024 ∧ 0xD800 + m / 1024 ≤ 0xDBFF ∧ 0xDC00 ≤ 0xDC00 + m % 1024 ∧
+      0xDC00 + m % 1024 ≤ 0xDFFF := by omega
+  have e : 0x10000 + (0xD800 + m / 1024 - 0xD800) * 1024 + (0xDC00 + m % 1024 - 0xDC00) =
+      0x10000 + m := by omega
+  simp only [this, and_self, ↓reduceIte, e]
+
 structure Tok where
   kind : String
   text : List Char
@@ -65,6 +135,12 @@ inductive Out where
   | flush (dec : Nat)
   /-- Like `flush`, but the character is the last one of the escape (`\u0041`). -/
   | flushWith (dec : Nat)
+  /-- The escape `\uXXXX` ends with this hex digit, the buffer holds the other three:
+  the character, unless it is a surrogate (`decodeU4`). -/
+  | flushU
+  /-- A surrogate pair `\uD8xx\uDCxx` ends with this hex digit, the buffer holds the
+  other seven: the character above U+FFFF (`decodeU8`). -/
+  | flushU2
   deriving Repr, DecidableEq
 
 inductive Act where
@@ -164,6 +240,8 @@ def outStep : Out → Char → List Char → Option (List Char × List Char)
   | .flush dec, _, b => ((D.decoders.getD dec fun _ => none) b.reverse).map fun t => (t.reverse, [])
   | .flushWith dec, c, b =>
     ((D.decoders.getD dec fun _ => none) (c :: b).reverse).map fun t => (t.reverse, [])
+  | .flushU, c, b => (decodeU4 (c :: b).reverse).map fun t => (t.reverse, [])
+  | .flushU2, c, b => (decodeU8 (c :: b).reverse).map fun t => (t.reverse, [])
 
 /-- Go on with `out` to `next` and stack `stk`, emitting `toks`. -/
 def goTo (m : Mode) (c : Char) (toks : List Tok) (out : Out) (next : Nat) (stk : List Nat) :
@@ -278,6 +356,249 @@ theorem tokOf_some {s : Nat} (h : (D.st s).kind.isSome = true) (acc : List Char)
   | none => simp [hk] at h
   | some k => rfl
 
+/-! ## `\u` escapes of characters outside ASCII -/
+
+/-- `c` is dropped in state `q`: the next state. -/
+def dropStep (q : Nat) (c : Char) : Option Nat :=
+  match D.act q c with
+  | .go [] .drop q' => some q'
+  | _ => none
+
+/-- Every character of `cl` goes into the escape buffer in state `q`, where it holds `n`
+characters, and leads to the same next state. -/
+def bufStep (q n : Nat) : List Char → Option Nat
+  | [] => none
+  | cl@(c0 :: _) =>
+    match D.act q c0 with
+    | .go [] (.buffer m) q' =>
+      if n < m ∧ cl.all (fun c => decide (D.act q c = .go [] (.buffer m) q')) then some q' else none
+    | _ => none
+
+/-- Every character of `cl` ends the escape in state `q` with `fin`, to `target`. -/
+def flushOk (q : Nat) (cl : List Char) (fin : Out) (target : Nat) : Bool :=
+  cl.all fun c => decide (D.act q c = .go [] fin target)
+
+theorem sub_of_dropStep {q q' : Nat} {c : Char} (h : D.dropStep q c = some q') (b : List Char) :
+    D.sub (q, b) c = some ((q', b), []) := by
+  unfold dropStep at h
+  split at h
+  · rename_i q'' ha
+    simp only [Option.some.injEq] at h
+    subst h
+    simp [sub, ha, outStep]
+  · contradiction
+
+theorem sub_of_bufStep {q n q' : Nat} {cl : List Char} {c : Char} (h : D.bufStep q n cl = some q')
+    (hc : c ∈ cl) {b : List Char} (hb : b.length = n) :
+    D.sub (q, b) c = some ((q', c :: b), []) := by
+  unfold bufStep at h
+  split at h
+  · contradiction
+  · split at h
+    · rename_i m q'' _
+      split at h
+      · rename_i hh
+        simp only [Option.some.injEq] at h
+        subst h
+        have hac := List.all_eq_true.mp hh.2 c hc
+        simp only [decide_eq_true_eq] at hac
+        have hlt : b.length < m := hb ▸ hh.1
+        simp [sub, hac, outStep, hlt]
+      · contradiction
+    · contradiction
+
+theorem sub_of_flushOk {q t : Nat} {cl : List Char} {fin : Out} {c : Char}
+    (h : D.flushOk q cl fin t = true) (hc : c ∈ cl) (b : List Char) :
+    D.sub (q, b) c = (D.outStep fin c b).map fun p => ((t, p.2), p.1) := by
+  have hac := List.all_eq_true.mp h c hc
+  simp only [decide_eq_true_eq] at hac
+  simp only [sub, hac]
+
+/-- From `q`, the escape `\u` with the hex digits from `c1`, `c2` and two more ends in `q`. -/
+def bmpOk (q : Nat) (c1 c2 : List Char) : Bool :=
+  match D.dropStep q '\\' with
+  | none => false
+  | some q1 =>
+  match D.dropStep q1 'u' with
+  | none => false
+  | some q2 =>
+  match D.bufStep q2 0 c1 with
+  | none => false
+  | some q3 =>
+  match D.bufStep q3 1 c2 with
+  | none => false
+  | some q4 =>
+  match D.bufStep q4 2 hexLower with
+  | none => false
+  | some q5 => D.flushOk q5 hexLower .flushU q
+
+/-- From `q`, a surrogate pair `\ud[89ab]XX\ud[cdef]XX` ends in `q`. -/
+def pairOk (q : Nat) : Bool :=
+  match D.dropStep q '\\' with
+  | none => false
+  | some q1 =>
+  match D.dropStep q1 'u' with
+  | none => false
+  | some q2 =>
+  match D.bufStep q2 0 ['d'] with
+  | none => false
+  | some q3 =>
+  match D.bufStep q3 1 "89ab".toList with
+  | none => false
+  | some q4 =>
+  match D.bufStep q4 2 hexLower with
+  | none => false
+  | some q5 =>
+  match D.bufStep q5 3 hexLower with
+  | none => false
+  | some q6 =>
+  match D.dropStep q6 '\\' with
+  | none => false
+  | some q7 =>
+  match D.dropStep q7 'u' with
+  | none => false
+  | some q8 =>
+  match D.bufStep q8 4 ['d'] with
+  | none => false
+  | some q9 =>
+  match D.bufStep q9 5 "cdef".toList with
+  | none => false
+  | some q10 =>
+  match D.bufStep q10 6 hexLower with
+  | none => false
+  | some q11 => D.flushOk q11 hexLower .flushU2 q
+
+def nonD : List Char := "0123456789abcef".toList
+def low8 : List Char := "01234567".toList
+
+/-- In state `q` (with an empty escape buffer), the escapes `json.dumps` writes for
+characters outside ASCII (`uEscape`) are read back as the characters. -/
+def uescOk (q : Nat) : Bool := D.bmpOk q nonD hexLower && D.bmpOk q ['d'] low8 && D.pairOk q
+
+theorem bmpOk_sound {q : Nat} {c1 c2 : List Char} (h : D.bmpOk q c1 c2 = true) {h1 h2 h3 h4 : Char}
+    (e1 : h1 ∈ c1) (e2 : h2 ∈ c2) (e3 : h3 ∈ hexLower) (e4 : h4 ∈ hexLower) :
+    runSub D.sub (q, []) ['\\', 'u', h1, h2, h3, h4] =
+      (decodeU4 [h1, h2, h3, h4]).map fun t => ((q, []), t.reverse) := by
+  unfold bmpOk at h
+  split at h; · contradiction
+  rename_i q1 s1
+  split at h; · contradiction
+  rename_i q2 s2
+  split at h; · contradiction
+  rename_i q3 s3
+  split at h; · contradiction
+  rename_i q4 s4
+  split at h; · contradiction
+  rename_i q5 s5
+  rw [runSub_cons_of _ (D.sub_of_dropStep s1 []), runSub_cons_of _ (D.sub_of_dropStep s2 []),
+    runSub_cons_of _ (D.sub_of_bufStep s3 e1 rfl), runSub_cons_of _ (D.sub_of_bufStep s4 e2 rfl),
+    runSub_cons_of _ (D.sub_of_bufStep s5 e3 rfl)]
+  simp only [runSub, D.sub_of_flushOk h e4, outStep, List.reverse_cons, List.reverse_nil,
+    List.nil_append, List.cons_append]
+  cases decodeU4 [h1, h2, h3, h4] <;> simp
+
+theorem pairOk_sound {q : Nat} (h : D.pairOk q = true) {h2 h3 h4 l2 l3 l4 : Char}
+    (e2 : h2 ∈ "89ab".toList) (e3 : h3 ∈ hexLower) (e4 : h4 ∈ hexLower)
+    (f2 : l2 ∈ "cdef".toList) (f3 : l3 ∈ hexLower) (f4 : l4 ∈ hexLower) :
+    runSub D.sub (q, []) ['\\', 'u', 'd', h2, h3, h4, '\\', 'u', 'd', l2, l3, l4] =
+      (decodeU8 ['d', h2, h3, h4, 'd', l2, l3, l4]).map fun t => ((q, []), t.reverse) := by
+  unfold pairOk at h
+  split at h; · contradiction
+  rename_i q1 s1
+  split at h; · contradiction
+  rename_i q2 s2
+  split at h; · contradiction
+  rename_i q3 s3
+  split at h; · contradiction
+  rename_i q4 s4
+  split at h; · contradiction
+  rename_i q5 s5
+  split at h; · contradiction
+  rename_i q6 s6
+  split at h; · contradiction
+  rename_i q7 s7
+  split at h; · contradiction
+  rename_i q8 s8
+  split at h; · contradiction
+  rename_i q9 s9
+  split at h; · contradiction
+  rename_i q10 s10
+  split at h; · contradiction
+  rename_i q11 s11
+  rw [runSub_cons_of _ (D.sub_of_dropStep s1 []), runSub_cons_of _ (D.sub_of_dropStep s2 []),
+    runSub_cons_of _ (D.sub_of_bufStep s3 (List.mem_singleton_self _) rfl),
+    runSub_cons_of _ (D.sub_of_bufStep s4 e2 rfl), runSub_cons_of _ (D.sub_of_bufStep s5 e3 rfl),
+    runSub_cons_of _ (D.sub_of_bufStep s6 e4 rfl), runSub_cons_of _ (D.sub_of_dropStep s7 _),
+    runSub_cons_of _ (D.sub_of_dropStep s8 _),
+    runSub_cons_of _ (D.sub_of_bufStep s9 (List.mem_singleton_self _) rfl),
+    runSub_cons_of _ (D.sub_of_bufStep s10 f2 rfl), runSub_cons_of _ (D.sub_of_bufStep s11 f3 rfl)]
+  simp only [runSub, D.sub_of_flushOk h f4, outStep, List.reverse_cons, List.reverse_nil,
+    List.nil_append, List.cons_append]
+  cases decodeU8 ['d', h2, h3, h4, 'd', l2, l3, l4] <;> simp
+
+theorem hexDigitLower_mem : ∀ d < 16, hexDigitLower d ∈ hexLower := by decide
+theorem hexDigitLower_nonD : ∀ d < 16, d ≠ 13 → hexDigitLower d ∈ nonD := by decide
+theorem hexDigitLower_low8 : ∀ d < 8, hexDigitLower d ∈ low8 := by decide
+theorem hexDigitLower_89ab : ∀ d < 12, 8 ≤ d → hexDigitLower d ∈ "89ab".toList := by decide
+theorem hexDigitLower_cdef : ∀ d < 16, 12 ≤ d → hexDigitLower d ∈ "cdef".toList := by decide
+
+/-- **`uescOk` is sound**: in such a state, the escape of every character outside ASCII
+is read back as the character, and the lexer is back in the state. -/
+theorem uescOk_sound {q : Nat} (h : D.uescOk q = true) (c : Char) (hc : 0x80 ≤ c.toNat) :
+    runSub D.sub (q, []) (uEscape c) = some ((q, []), [c]) := by
+  simp only [uescOk, Bool.and_eq_true] at h
+  obtain ⟨⟨hA, hB⟩, hP⟩ := h
+  have hv : c.toNat < 0xd800 ∨ (0xdfff < c.toNat ∧ c.toNat < 0x110000) := c.valid
+  have hhex := fun d (hd : d < 16) => hexDigitLower_mem d hd
+  by_cases hn : c.toNat < 0x10000
+  · simp only [uEscape, hn, ↓reduceIte, uEsc4, hex4]
+    have hs : c.toNat < 0xD800 ∨ 0xDFFF < c.toNat := by omega
+    have hdec : decodeU4 [hexDigitLower (c.toNat / 4096 % 16), hexDigitLower (c.toNat / 256 % 16),
+        hexDigitLower (c.toNat / 16 % 16), hexDigitLower (c.toNat % 16)] = some [c] := by
+      have := decodeU4_hex4 hn hs
+      simp only [hex4, Char.ofNat_toNat] at this
+      exact this
+    by_cases hd : c.toNat / 4096 % 16 = 13
+    · have hlow : c.toNat / 256 % 16 < 8 := by omega
+      have e1 : hexDigitLower (c.toNat / 4096 % 16) ∈ ['d'] := by rw [hd]; decide
+      rw [D.bmpOk_sound hB e1 (hexDigitLower_low8 _ hlow) (hhex _ (Nat.mod_lt _ (by omega)))
+        (hhex _ (Nat.mod_lt _ (by omega))), hdec]
+      rfl
+    · rw [D.bmpOk_sound hA (hexDigitLower_nonD _ (Nat.mod_lt _ (by omega)) hd)
+        (hhex _ (Nat.mod_lt _ (by omega))) (hhex _ (Nat.mod_lt _ (by omega)))
+        (hhex _ (Nat.mod_lt _ (by omega))), hdec]
+      rfl
+  · simp only [uEscape, hn, ↓reduceIte]
+    have hm : c.toNat - 0x10000 < 0x100000 := by omega
+    have hdec := decodeU8_pair hm
+    have hcn : 0x10000 + (c.toNat - 0x10000) = c.toNat := by omega
+    rw [hcn, Char.ofNat_toNat] at hdec
+    have d1 : (0xD800 + (c.toNat - 0x10000) / 1024) / 4096 % 16 = 13 := by omega
+    have d1' : (0xDC00 + (c.toNat - 0x10000) % 1024) / 4096 % 16 = 13 := by omega
+    have hdd : hexDigitLower 13 = 'd' := by decide
+    simp only [uEsc4, hex4, d1, d1', hdd, List.cons_append, List.nil_append] at hdec ⊢
+    rw [D.pairOk_sound hP (hexDigitLower_89ab _ (by omega) (by omega))
+      (hhex _ (Nat.mod_lt _ (by omega))) (hhex _ (Nat.mod_lt _ (by omega)))
+      (hexDigitLower_cdef _ (Nat.mod_lt _ (by omega)) (by omega))
+      (hhex _ (Nat.mod_lt _ (by omega))) (hhex _ (Nat.mod_lt _ (by omega))), hdec]
+    rfl
+
+/-- Sub-modes in which escapes of characters outside ASCII are read back. -/
+def uesc (s : S) : Option S := if s.2 = [] ∧ D.uescOk s.1 = true then some s else none
+
+theorem uesc_ok {s s' : S} (h : D.uesc s = some s') (c : Char) (hc : 0x80 ≤ c.toNat) :
+    runSub D.sub s (uEscape c) = some (s', [c]) := by
+  unfold uesc at h
+  split at h
+  · rename_i hh
+    simp only [Option.some.injEq] at h
+    subst h
+    obtain ⟨q, b⟩ := s
+    simp only at hh
+    obtain ⟨rfl, hq⟩ := hh
+    exact D.uescOk_sound hq c hc
+  · contradiction
+
 def context : Context D.lexer where
   S := S
   sEq := inferInstance
@@ -359,6 +680,8 @@ def context : Context D.lexer where
     unfold sub
     rw [D.act_of_not_special hc, hs.2]
     rfl
+  uesc := D.uesc
+  uesc_ok h c _ hc := D.uesc_ok h c hc
 
 instance : DecidableEq D.lexer.Mode := inferInstanceAs (DecidableEq Mode)
 instance : DecidableEq D.context.F := inferInstanceAs (DecidableEq (List Nat))

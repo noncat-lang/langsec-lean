@@ -35,8 +35,8 @@ def nest (k : Nat) (o c inner : String) : String :=
 #guard !accepts Json.document "[1,]"
 #guard !accepts Json.document "{\"a\":1,}"
 #guard !accepts Json.document "[] []"
--- Fail closed: surrogate escapes, NaN.
-#guard !accepts Json.document "\"\\ud83d\\ude00\""
+-- Fail closed: escapes of lone surrogates, NaN. (A pair is one character: `Fmt/UEscape`.)
+#guard !accepts Json.document "\"\\ud83d\""
 #guard !accepts Json.document "NaN"
 
 /-! ## A value cannot change the stack -/

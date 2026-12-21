@@ -283,6 +283,20 @@ checking. A table may declare lossy replacements (`subst`: `c` is written so
 that it reads back as `d`, as the OWASP Java Encoder does for control
 characters); the leaf then holds the value with these replacements.
 
+A table lists finitely many characters. Python's `json.dumps(s)` (the default
+`ensure_ascii=True`) writes *every* character outside ASCII as an escape
+(`\u00e9`, and a surrogate pair `\ud83d\ude00` above U+FFFF), which no table can
+list. The codec `uescape t` covers it: the table `t` for the characters it lists,
+the escape `Core.uEscape c` for every other character outside ASCII, read back as
+`c`. The check needs one fact from the context, for all such characters at once:
+`Context.uesc` names the sub-modes in which the lexer reads every escape back as
+its character (with a proof, `uesc_ok`). A description gets it from
+`Desc.uescOk`, which follows the escape through the state table one class of hex
+digits at a time and ends with the built-in decoders `Out.flushU` and
+`Out.flushU2`; `Desc.uescOk_sound` proves it once for every description. A
+consumer that does not decode such escapes (SQL) has no such sub-mode: the check
+fails as soon as a value may hold a character outside ASCII.
+
 ### 6.2 Guarded alternatives
 
 Some encoders choose the spelling by the value: CSV with minimal quoting,
@@ -483,13 +497,13 @@ PostgreSQL comments nest to any depth in both (the block counts them on its
 stack). They are also compared, as before, with PostgreSQL 17 and MySQL 8.4,
 dash and bash, and html5lib.
 
-The JSON block (`Blocks.Json.document`, with the guards `pyDumps`,
-`jsStringify`, `escapeInString` and `integer`) is compared in CI with Python's
+The JSON block (`Blocks.Json.document`, with the guards `pyDumps`, `pyDumpsAscii`,
+`jsStringify`, `escapeInString`, `escapeInStringAscii` and `integer`) is compared in CI with Python's
 `json.loads` (the tokens of the parsed value, keys in order) and Node's
 `JSON.parse`, on generated texts, the probe texts of every transition and
 documents nested up to 200 deep. Of the texts the block rejects, `json.loads`
 accepts only the documented fail-closed cases: `NaN`, `±Infinity` and `\u`
-escapes of surrogates. Examples: `LangSec/Examples/JsonSpecs.lean`.
+escapes of lone surrogates (a pair is read as its character). Examples: `LangSec/Examples/JsonSpecs.lean`.
 
 Verdicts can be checked by the kernel (§10): `LangSec/Examples/Kernel.lean` has a
 kernel-checked theorem `s.Sound` for a proved site of every building block (SQL
@@ -522,10 +536,8 @@ counterexample that the real system confirms:
   `split(", ")` and regular-expression separators are not in the catalogue.
 * **The catalogue is small**: coreutils lines and NUL records, Python `split`,
   `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`, JSON
-  (`json.loads`, `JSON.parse`) with `json.dumps(..., ensure_ascii=False)` and
-  `JSON.stringify`. Python's default `json.dumps(s)` (`ensure_ascii=True`)
-  escapes every non-ASCII character, which a replacement table cannot list; it
-  needs a codec computed per character and is not in the catalogue yet.
+  (`json.loads`, `JSON.parse`) with `json.dumps(s)`, `json.dumps(s,
+  ensure_ascii=False)` and `JSON.stringify`.
 * **Lossy layers in a nest** are supported when all branches of the outer guard
   share one codec; otherwise the nested site is *not proved*.
 * **`csv.writer` with one empty field**: the writer's special case (`""`) is a

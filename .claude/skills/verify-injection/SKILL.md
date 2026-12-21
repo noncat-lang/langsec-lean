@@ -152,12 +152,12 @@ Ready-made guards for common library functions:
   `Encode.forHtml`, `forHtmlContent` and `forHtmlAttribute` as
   `Blocks.Html.owaspForHtml`, `Blocks.Html.owaspForHtmlContent`,
   `Blocks.Html.owaspForHtmlAttribute`;
-- JSON: `Blocks.Json.pyDumps` (`json.dumps(s, ensure_ascii=False)`, quotes
-  included, as a value), `Blocks.Json.jsStringify` (`JSON.stringify(s)`),
-  `Blocks.Json.escapeInString` (the same escapes inside quotes of the constant
-  text), `Blocks.Json.integer` (`-?(0|[1-9][0-9]*)`). Python's default
-  `json.dumps(s)` (`ensure_ascii=True`) is not in the catalogue: report it as not
-  modelled;
+- JSON: `Blocks.Json.pyDumpsAscii` (`json.dumps(s)`, the default
+  `ensure_ascii=True`: characters outside ASCII as `\u` escapes, quotes included, as
+  a value), `Blocks.Json.pyDumps` (`json.dumps(s, ensure_ascii=False)`),
+  `Blocks.Json.jsStringify` (`JSON.stringify(s)`), `Blocks.Json.escapeInString` and
+  `Blocks.Json.escapeInStringAscii` (the same escapes inside quotes of the constant
+  text: `json.dumps(s)[1:-1]`), `Blocks.Json.integer` (`-?(0|[1-9][0-9]*)`);
 - ad hoc: `Blocks.Coreutils.lsB` (`ls -b`), `Blocks.Py.csvField` and
   `Blocks.Py.csvOnlyField` (`csv.writer`).
 

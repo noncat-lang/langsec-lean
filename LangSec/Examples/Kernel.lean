@@ -46,6 +46,10 @@ theorem profileLink_sound : profileLink.Sound :=
 theorem profileDumps_sound : profileDumps.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
 
+/-- JSON: `json.dumps` with the default `ensure_ascii=True` (`\u` escapes). -/
+theorem profileDumpsAscii_sound : profileDumpsAscii.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
 /-- Ad hoc: `ls -b | wc -l`. -/
 theorem lsWcEscaped_sound : AdHoc.lsWcEscaped.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
