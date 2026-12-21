@@ -1,6 +1,6 @@
-import LangSec.Site
-import LangSec.Encoder.Table
-import LangSec.Validator.Number
+import LangSecTest.Reference.Sql.Site
+import LangSecTest.Reference.Sql.Table
+import LangSecTest.Reference.Sql.Number
 
 /-!
 # Site specifications and verdicts

@@ -1,4 +1,4 @@
-import LangSec.Core.Site
+import LangSecTest.Reference.Core.Site
 
 /-!
 # Generic site specifications and verdicts

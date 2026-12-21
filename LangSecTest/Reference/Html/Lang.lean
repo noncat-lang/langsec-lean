@@ -1,4 +1,4 @@
-import LangSec.Html.Lexer
+import LangSecTest.Reference.Html.Lexer
 
 /-!
 # The HTML model as a LangSec language

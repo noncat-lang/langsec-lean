@@ -1,6 +1,6 @@
 import LangSecTest.Reference.Compare
 import LangSec.Fmt.Blocks.Sql
-import LangSec.Sql.Lexer
+import LangSecTest.Reference.Sql.Lexer
 
 /-!
 # The SQL blocks against the version 1 SQL model

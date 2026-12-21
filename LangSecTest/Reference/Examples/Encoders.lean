@@ -1,4 +1,5 @@
-import LangSec.Encoder.Table
+import LangSecTest.Reference.Sql.Table
+import LangSec.Encoder.Sql
 
 /-!
 # Example tables
@@ -11,18 +12,6 @@ cases, with their counterexamples, are in `LangSecTest/Encoder/Table.lean`.
 namespace LangSec.Examples
 
 open LangSec.Sql LangSec.Encoder
-
-/-- Double every single quote. The usual escaper for standard SQL. -/
-def quoteDoubling : Table := .ofStrings [('\'', "''")]
-
-/-- Escape backslash and single quote with a backslash. -/
-def backslashEscape : Table := .ofStrings [('\\', "\\\\"), ('\'', "\\'")]
-
-/-- The characters MySQL's `mysql_real_escape_string` escapes, and how
-(MySQL C API documentation, `mysql_real_escape_string()`). -/
-def mysqlRealEscapeString : Table := .ofStrings
-  [('\x00', "\\0"), ('\n', "\\n"), ('\r', "\\r"), ('\\', "\\\\"), ('\'', "\\'"),
-   ('"', "\\\""), ('\x1a', "\\Z")]
 
 /-- Quote doubling is safe for `'...'` in PostgreSQL. -/
 theorem quoteDoubling_postgres : StringSafe .postgres '\'' quoteDoubling.encode :=

@@ -1,4 +1,4 @@
-import LangSec.Shell.Lexer
+import LangSecTest.Reference.Shell.Lexer
 
 /-!
 # The shell model as a LangSec language

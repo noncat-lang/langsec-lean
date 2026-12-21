@@ -8,7 +8,7 @@ import LangSec
 lake exe shell-cases [--count N] [--seed S]
 ```
 
-Writes test cases for comparing the shell model with real shells, one JSON
+Writes test cases for comparing the shell block (`LangSec/Fmt/Blocks/Shell.lean`) with real shells, one JSON
 object per line: `{"text": "printargs ...", "expect": ["arg1", ...]}`.
 `scripts/test-shells.py` runs each text with `sh -c` (after defining
 `printargs` to print its arguments) and checks that the shell's argv is exactly
@@ -22,14 +22,14 @@ is written only if the model lexes the text to words alone; otherwise its
 
 namespace LangSec.Check.ShellCases
 
-open Lean LangSec LangSec.Shell LangSec.DiffTest
+open Lean LangSec LangSec.Shell LangSec.DiffTest LangSec.Fmt.Desc
 
 def mkCase (text : List Char) : Json :=
   let e : Json :=
-    match Shell.lex (String.ofList text) with
-    | .ok (.word w :: rest) =>
+    match Core.Lexer.lexList Fmt.Blocks.Sh.command.lexer text with
+    | .ok (⟨"word", w⟩ :: rest) =>
       if w = "printargs".toList then
-        match rest.mapM (fun | .word a => some (Json.str (String.ofList a)) | _ => none) with
+        match rest.mapM (fun t => if t.kind == "word" then some (Json.str (String.ofList t.text)) else none) with
         | some args => Json.arr args.toArray
         | none => Json.str "reject"
       else Json.str "reject"

@@ -12,7 +12,7 @@ Writes test cases for comparing the lexer model with real databases, one JSON
 object per line. `scripts/test-databases.py` runs each query on PostgreSQL or
 MySQL and checks that the database agrees with the model.
 
-The proofs are about the model, so a wrong model would make them worthless for
+The proofs are about the block (`LangSec/Fmt/Blocks/Sql.lean`), so a wrong model would make them worthless for
 the real database. This test checks the parts of the model the proofs rely on:
 
 * **string literals**: `SELECT <q><body><q> AS x`. If the model lexes the query to
@@ -39,28 +39,35 @@ cases are only counted, not compared.
 
 namespace LangSec.Check.DbCases
 
-open Lean LangSec LangSec.Sql LangSec.DiffTest LangSec.Examples LangSec.Encoder
+open Lean LangSec LangSec.DiffTest LangSec.Encoder LangSec.Fmt.Desc
+open LangSec.Fmt.Blocks.Sql (Dialect lexer)
 
 def dialectName : Dialect → String
   | .postgres => "postgres"
   | .mysql => "mysql"
 
+def stringQuotes : Dialect → List Char
+  | .postgres => ['\'']
+  | .mysql => ['\'', '"']
+
+def validChar (d : Dialect) (c : Char) : Bool := (lexer d).valid c
+
 /-- The case for `query`, given what the tokens must be for a positive expectation. -/
 def mkCase (d : Dialect) (family : String) (query : List Char)
-    (expect : List Token → Option Json) : Json :=
+    (expect : List Tok → Option Json) : Json :=
   let e : Json :=
-    match lexList d query with
+    match Core.Lexer.lexList (lexer d).lexer query with
     | .ok toks => (expect toks).getD (Json.str "reject")
     | .error _ => Json.str "reject"
   Json.mkObj [("dialect", dialectName d), ("family", family),
     ("query", Json.str (String.ofList query)), ("expect", e)]
 
-def kw (s : String) : Token := .word s.toList
+def kw (s : String) : Tok := ⟨"word", s.toList⟩
 
 /-- `SELECT <q><body><q> AS x`. -/
 def stringCase (d : Dialect) (q : Char) (body : List Char) : Json :=
   mkCase d "string" ("SELECT ".toList ++ [q] ++ body ++ [q] ++ " AS x".toList) fun
-    | [t₁, .str v, t₂, t₃] =>
+    | [t₁, ⟨"str", v⟩, t₂, t₃] =>
       if t₁ = kw "SELECT" ∧ t₂ = kw "AS" ∧ t₃ = kw "x" then
         some (Json.mkObj [("string", String.ofList v)])
       else none
@@ -69,7 +76,7 @@ def stringCase (d : Dialect) (q : Char) (body : List Char) : Json :=
 /-- `SELECT <text> AS x`. -/
 def numberCase (d : Dialect) (text : List Char) : Json :=
   mkCase d "number" ("SELECT ".toList ++ text ++ " AS x".toList) fun
-    | [t₁, .num n, t₂, t₃] =>
+    | [t₁, ⟨"num", n⟩, t₂, t₃] =>
       if t₁ = kw "SELECT" ∧ t₂ = kw "AS" ∧ t₃ = kw "x" then
         some (Json.mkObj [("number", String.ofList n)])
       else none
@@ -78,7 +85,7 @@ def numberCase (d : Dialect) (text : List Char) : Json :=
 /-- `SELECT 1 AS x<suffix>`. -/
 def commentCase (d : Dialect) (suffix : List Char) : Json :=
   mkCase d "comment" ("SELECT 1 AS x".toList ++ suffix) fun toks =>
-    if toks.filter (· != .comment) = [kw "SELECT", .num "1".toList, kw "AS", kw "x"] then
+    if toks.filter (·.kind != "comment") = [kw "SELECT", ⟨"num", "1".toList⟩, kw "AS", kw "x"] then
       some (Json.mkObj [("number", "1")])
     else none
 
@@ -110,7 +117,7 @@ def cases (seed : UInt64) (count : Nat) : List Json := Id.run do
   let random := inputs seed count
   let mut out : Array Json := #[]
   for d in [Dialect.postgres, .mysql] do
-    for q in d.stringQuotes do
+    for q in stringQuotes d do
       for b in trickyBodies.map String.toList ++ random do
         out := out.push (stringCase d q b)
     for t in numberTexts.map String.toList ++ random do
@@ -124,7 +131,7 @@ def cases (seed : UInt64) (count : Nat) : List Json := Id.run do
       out := out.push (commentCase d (p.toList ++ v))
   for (d, q, t) in safeEncoders do
     for v in seedInputs ++ random do
-      if v.all d.validChar then
+      if v.all (validChar d) then
         out := out.push (stringCase d q (t.encode v))
   return out.toList
 

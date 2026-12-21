@@ -15,7 +15,8 @@ expected = {
     "LangSec.Examples.orderByIdRaw": "counterexample",
     "LangSec.Examples.nameSearchRaw": "counterexample",
     "LangSec.Examples.likeSearch": "proved",
-    "LangSec.Examples.sortByColumn": "not-proved",
+    # The value after ORDER BY is an identifier; quote doubling leaves 1 OR 1=1 alone.
+    "LangSec.Examples.sortByColumn": "counterexample",
 }
 ok = True
 for decl, status in expected.items():
@@ -49,7 +50,7 @@ PY
 
 check_module LangSec.Examples.ShellSpecs '{"convertShlex": "proved", "grepSingleQuoted": "proved",
   "echoDoubleQuoted": "proved", "pingRaw": "counterexample", "rmTableUnquoted": "counterexample",
-  "dqWithoutDollar": "counterexample", "commandFromValue": "not-proved"}'
+  "dqWithoutDollar": "counterexample", "commandFromValue": "counterexample"}'
 check_module LangSec.Examples.HtmlSpecs '{"greeting": "proved", "profileLink": "proved",
   "imgAltNoQuote": "counterexample", "commentRaw": "counterexample", "linkFullUrl": "not-proved",
   "onclickHandler": "not-proved", "scriptString": "not-proved"}'
@@ -73,7 +74,7 @@ reports = json.loads(sys.argv[1])
 assert len(reports) == 1, reports
 r = reports[0]
 assert r["status"] == "rejected", r
-assert r["dialect"] == "shell", r
+assert r["dialect"] == "sh -c command line", r
 assert "sorryAx" in r["axioms"], r
 PY
 

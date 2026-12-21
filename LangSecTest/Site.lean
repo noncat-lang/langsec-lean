@@ -1,4 +1,4 @@
-import LangSec.Examples.Sites
+import LangSecTest.Reference.Examples.Sites
 
 /-!
 # Tests for query sites

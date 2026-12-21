@@ -1,4 +1,4 @@
-import LangSec.Examples.ShellSpecs
+import LangSecTest.Reference.Examples.ShellSpecs
 
 /-!
 # Tests for shell sites and verdicts
@@ -6,7 +6,7 @@ import LangSec.Examples.ShellSpecs
 
 namespace LangSecTest.Shell
 
-open LangSec LangSec.Core LangSec.Shell LangSec.Examples
+open LangSec LangSec.Core LangSec.Shell LangSec.Reference.Examples
 
 def status (s : Shell.SiteSpec) : String :=
   match s.verdict with

@@ -1,6 +1,6 @@
-import LangSec.Site
-import LangSec.Examples.Encoders
-import LangSec.Validator.Number
+import LangSecTest.Reference.Sql.Site
+import LangSecTest.Reference.Examples.Encoders
+import LangSecTest.Reference.Sql.Number
 
 /-!
 # Example query sites

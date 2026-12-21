@@ -1,4 +1,5 @@
-import LangSec.Html.Encoders
+import LangSec.Fmt.Blocks.Html
+import LangSec.Fmt.Blocks.Encoders
 
 /-!
 # Example HTML sites, for `lake exe check`
@@ -14,41 +15,41 @@ import LangSec.Html.Encoders
 
 namespace LangSec.Examples
 
-open LangSec.Core LangSec.Html
+open LangSec.Fmt
 
-def greeting : Html.SiteSpec where
+def greeting : SiteSpec where
   name := "greeting (html, html.escape in text)"
-  pre := "<p class=\"greeting\">Hello, "
-  holes := [(.table pyHtmlEscape, "!</p>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<p class=\"greeting\">Hello, ", .hole Blocks.Html.pyHtmlEscape, "!</p>"]
 
-def profileLink : Html.SiteSpec where
+def profileLink : SiteSpec where
   name := "profileLink (html, escaped URL path and text)"
-  pre := "<a href=\"/users/"
-  holes := [(.table htmlEscape, "\">"), (.table htmlEscape, "</a>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<a href=\"/users/", .hole Blocks.Html.htmlEscape, "\">", .hole Blocks.Html.htmlEscape, "</a>"]
 
-def imgAltNoQuote : Html.SiteSpec where
+def imgAltNoQuote : SiteSpec where
   name := "img alt (html, html.escape with quote=False)"
-  pre := "<img src=\"/logo.png\" alt=\""
-  holes := [(.table pyHtmlEscapeNoQuote, "\">")]
+  fmt := Blocks.Html.document.format
+  parts := ["<img src=\"/logo.png\" alt=\"", .hole Blocks.Html.pyHtmlEscapeNoQuote, "\">"]
 
-def commentRaw : Html.SiteSpec where
+def commentRaw : SiteSpec where
   name := "comment (html, no escaping)"
-  pre := "<div class=\"comment\">"
-  holes := [(.raw, "</div>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<div class=\"comment\">", .hole .raw, "</div>"]
 
-def linkFullUrl : Html.SiteSpec where
+def linkFullUrl : SiteSpec where
   name := "link (html, the whole URL from the value)"
-  pre := "<a href=\""
-  holes := [(.table htmlEscape, "\">home</a>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<a href=\"", .hole Blocks.Html.htmlEscape, "\">home</a>"]
 
-def onclickHandler : Html.SiteSpec where
+def onclickHandler : SiteSpec where
   name := "button (html, value in an event handler)"
-  pre := "<button onclick=\"select('"
-  holes := [(.table htmlEscape, "')\">Select</button>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<button onclick=\"select('", .hole Blocks.Html.htmlEscape, "')\">Select</button>"]
 
-def scriptString : Html.SiteSpec where
+def scriptString : SiteSpec where
   name := "script (html, value in a script)"
-  pre := "<script>var user = \""
-  holes := [(.table htmlEscape, "\";</script>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<script>var user = \"", .hole Blocks.Html.htmlEscape, "\";</script>"]
 
 end LangSec.Examples

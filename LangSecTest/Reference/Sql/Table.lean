@@ -1,4 +1,4 @@
-import LangSec.Sql.StringLit
+import LangSecTest.Reference.Sql.StringLit
 import LangSec.Core.Table
 
 /-!

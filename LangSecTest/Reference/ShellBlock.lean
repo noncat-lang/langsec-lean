@@ -1,6 +1,6 @@
 import LangSecTest.Reference.Compare
 import LangSec.Fmt.Blocks.Shell
-import LangSec.Shell.Lang
+import LangSecTest.Reference.Shell.Lang
 import LangSecTest.Fmt.Shell
 
 /-!

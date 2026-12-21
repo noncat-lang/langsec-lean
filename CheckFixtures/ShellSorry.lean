@@ -1,13 +1,13 @@
-import LangSec.Shell.Lang
+import LangSec
 
 /-!
-A shell specification whose encoder is "proved" safe with `sorry`. `lake exe check`
-must reject it; see `CheckFixtures/Sorry.lean`.
+A shell specification that depends on `sorry`. `lake exe check` must reject it; see
+`CheckFixtures/Sorry.lean`.
 -/
 
-open LangSec LangSec.Shell
+open LangSec LangSec.Fmt
 
-def sorryShellSite : Shell.SiteSpec where
-  name := "identity encoder claimed safe with sorry"
-  pre := "ls "
-  holes := [(.encoder .none id sorry, "")]
+def sorryShellSite : SiteSpec where
+  name := "guard chosen with a proof by sorry"
+  fmt := Blocks.Sh.command.format
+  parts := ["ls ", .hole ([Blocks.Sh.shlexQuote].head (by sorry))]

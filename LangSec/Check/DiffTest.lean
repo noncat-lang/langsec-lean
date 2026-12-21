@@ -11,7 +11,7 @@ lake exe difftest [--count N] [--seed S] [--max-mismatches K] Module Decl Hole -
 
 Compares the real encoder or validator of one hole with its Lean model.
 
-* `Module`, `Decl`: the built module and the `LangSec.SiteSpec` declaration in it;
+* `Module`, `Decl`: the built module and the `LangSec.Fmt.SiteSpec` declaration in it;
 * `Hole`: the hole number (from 0); its guard is the model;
 * `Command...`: starts the adapter, a small program in the target language that
   calls the real function.
@@ -52,7 +52,7 @@ model rejects is not a mismatch (the model fails closed).
 
 namespace LangSec.Check.DiffTest
 
-open Lean LangSec LangSec.Sql LangSec.DiffTest
+open Lean LangSec LangSec.DiffTest
 
 def str (cs : List Char) : String := String.ofList cs
 
@@ -184,16 +184,7 @@ def run (args : List String) : IO UInt32 := do
     | IO.eprintln s!"difftest: {o.decl} not found in {o.module}"; return 2
   -- The site's name and the model of the hole, for each kind of site specification.
   let site : Except String (String × Option (List Char → Answer)) :=
-    if info.type == mkConst ``SiteSpec then
-      (evalSpec env o.decl).map fun spec =>
-        (spec.name, spec.holes[o.hole]?.map fun (g, _) => modelAnswer g)
-    else if info.type == mkConst ``Shell.SiteSpec then
-      (evalAs (Core.Spec Shell.lang) env o.decl).map fun spec =>
-        (spec.name, spec.holes[o.hole]?.map fun (g, _) => coreModelAnswer g)
-    else if info.type == mkConst ``Html.SiteSpec then
-      (evalAs (Core.Spec Html.lang) env o.decl).map fun spec =>
-        (spec.name, spec.holes[o.hole]?.map fun (g, _) => coreModelAnswer g)
-    else if info.type == mkConst ``Fmt.SiteSpec then
+    if info.type == mkConst ``Fmt.SiteSpec then
       (evalAs1 Fmt.SiteSpec env o.decl).map fun spec =>
         (spec.name, (spec.guards[o.hole]?).map fmtModelAnswer)
     else .error "not a site specification"

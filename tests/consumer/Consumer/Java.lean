@@ -3,13 +3,13 @@ import LangSec
 /-!
 # Model of `tests/consumer/java/OrderRepository.java`
 
-MySQL queries. Uses a table guard, a custom validator with its proof, and a raw
-string hole inside double quotes (MySQL strings).
+MySQL queries. Uses a table guard, a regular validator, and a raw string hole
+inside double quotes (MySQL strings).
 -/
 
 namespace Consumer.Java
 
-open LangSec LangSec.Sql LangSec.Encoder LangSec.Validator
+open LangSec LangSec.Core LangSec.Fmt LangSec.Encoder
 
 /-- `escapeMysql`: the replacements of its `switch`. -/
 def escapeMysql : Table := .ofStrings
@@ -17,27 +17,26 @@ def escapeMysql : Table := .ofStrings
    ('"', "\\\""), ('\x1a', "\\Z")]
 
 /-- `isOrderId`: one to nine ASCII digits. -/
-def isOrderId (v : List Char) : Bool := digitsUpTo 9 v
+def isOrderId : Guard :=
+  let d : Regex := .cls (.oneOf "0123456789".toList)
+  .regex ((List.replicate 8 (Regex.opt d)).foldl .seq d)
 
 /-- `findByCustomer`: MySQL, the customer escaped by `escapeMysql`. -/
-def findByCustomer : SiteSpec where
+def findByCustomer : Fmt.SiteSpec where
   name := "consumer java: OrderRepository.findByCustomer"
-  dialect := .mysql
-  pre := "SELECT * FROM orders WHERE customer = '"
-  holes := [(.table '\'' escapeMysql, "'")]
+  fmt := Blocks.Sql.mysql.format
+  parts := ["SELECT * FROM orders WHERE customer = '", .hole (.table escapeMysql), "'"]
 
 /-- `findById`: MySQL, the id checked by `isOrderId`. -/
-def findById : SiteSpec where
+def findById : Fmt.SiteSpec where
   name := "consumer java: OrderRepository.findById"
-  dialect := .mysql
-  pre := "SELECT * FROM orders WHERE id = "
-  holes := [(.validator isOrderId (digitsUpTo_numSafe .mysql 9), "")]
+  fmt := Blocks.Sql.mysql.format
+  parts := ["SELECT * FROM orders WHERE id = ", .hole isOrderId]
 
 /-- `findByStatus`: MySQL, the status put in double quotes without escaping. -/
-def findByStatus : SiteSpec where
+def findByStatus : Fmt.SiteSpec where
   name := "consumer java: OrderRepository.findByStatus"
-  dialect := .mysql
-  pre := "SELECT * FROM orders WHERE status = \""
-  holes := [(.rawStr '"', "\"")]
+  fmt := Blocks.Sql.mysql.format
+  parts := ["SELECT * FROM orders WHERE status = \"", .hole .raw, "\""]
 
 end Consumer.Java

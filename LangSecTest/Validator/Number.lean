@@ -1,4 +1,4 @@
-import LangSec.Validator.Number
+import LangSecTest.Reference.Sql.Number
 
 /-!
 # Tests for number validators

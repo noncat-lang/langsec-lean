@@ -1,6 +1,6 @@
 import LangSecTest.Reference.Compare
 import LangSec.Fmt.Blocks.Html
-import LangSec.Html.Lang
+import LangSecTest.Reference.Html.Lang
 
 /-!
 # The HTML block against the version 1 HTML model

@@ -1,4 +1,4 @@
-import LangSec.Sql.NumberLit
+import LangSecTest.Reference.Sql.NumberLit
 
 /-!
 # Validators for number contexts

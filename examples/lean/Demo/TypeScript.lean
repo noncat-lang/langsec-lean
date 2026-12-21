@@ -9,7 +9,7 @@ does, as confirmed by `lake exe difftest` with `examples/typescript/adapter.ts`.
 
 namespace Demo.TypeScript
 
-open LangSec LangSec.Sql LangSec.Encoder
+open LangSec LangSec.Fmt LangSec.Encoder
 
 /-- `escapeSqlString`: `s.replaceAll("'", "''")`. -/
 def escapeSqlString : Table := .ofStrings [('\'', "''")]
@@ -18,39 +18,34 @@ def escapeSqlString : Table := .ofStrings [('\'', "''")]
 def escapeMysqlString : Table := .ofStrings [('\\', "\\\\"), ('\'', "\\'")]
 
 /-- `findUserByName`: PostgreSQL, the name escaped by `escapeSqlString`. -/
-def findUserByName : SiteSpec where
+def findUserByName : Fmt.SiteSpec where
   name := "typescript: findUserByName (PostgreSQL)"
-  dialect := .postgres
-  pre := "SELECT id, name FROM users WHERE name = '"
-  holes := [(.table '\'' escapeSqlString, "'")]
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT id, name FROM users WHERE name = '", .hole (.table escapeSqlString), "'"]
 
 /-- `findUserByNameMysql`: the same query and escaper, in MySQL. -/
-def findUserByNameMysql : SiteSpec where
+def findUserByNameMysql : Fmt.SiteSpec where
   name := "typescript: findUserByNameMysql (MySQL)"
-  dialect := .mysql
-  pre := "SELECT id, name FROM users WHERE name = '"
-  holes := [(.table '\'' escapeSqlString, "'")]
+  fmt := Blocks.Sql.mysql.format
+  parts := ["SELECT id, name FROM users WHERE name = '", .hole (.table escapeSqlString), "'"]
 
 /-- `findUserByEmailMysql`: MySQL, the email escaped by `escapeMysqlString`. -/
-def findUserByEmailMysql : SiteSpec where
+def findUserByEmailMysql : Fmt.SiteSpec where
   name := "typescript: findUserByEmailMysql (MySQL)"
-  dialect := .mysql
-  pre := "SELECT id, name FROM users WHERE email = '"
-  holes := [(.table '\'' escapeMysqlString, "'")]
+  fmt := Blocks.Sql.mysql.format
+  parts := ["SELECT id, name FROM users WHERE email = '", .hole (.table escapeMysqlString), "'"]
 
 /-- `findOrder`: PostgreSQL, the id inserted without a check. -/
-def findOrder : SiteSpec where
+def findOrder : Fmt.SiteSpec where
   name := "typescript: findOrder (PostgreSQL)"
-  dialect := .postgres
-  pre := "SELECT * FROM orders WHERE id = "
-  holes := [(.rawNum, "")]
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM orders WHERE id = ", .hole .raw]
 
 /-- `findOrderChecked`: PostgreSQL, the id checked by `isValidId` (`/^[0-9]+$/`), which is
 exactly `digits`. -/
-def findOrderChecked : SiteSpec where
+def findOrderChecked : Fmt.SiteSpec where
   name := "typescript: findOrderChecked (PostgreSQL)"
-  dialect := .postgres
-  pre := "SELECT * FROM orders WHERE id = "
-  holes := [(.digits, "")]
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM orders WHERE id = ", .hole Blocks.Sql.digits]
 
 end Demo.TypeScript

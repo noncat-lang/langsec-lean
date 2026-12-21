@@ -1,4 +1,4 @@
-import LangSec.Examples.HtmlSpecs
+import LangSecTest.Reference.Examples.HtmlSpecs
 
 /-!
 # Tests for HTML sites and verdicts
@@ -6,7 +6,7 @@ import LangSec.Examples.HtmlSpecs
 
 namespace LangSecTest.Html
 
-open LangSec LangSec.Core LangSec.Html LangSec.Examples
+open LangSec LangSec.Core LangSec.Html LangSec.Reference.Examples
 
 def status (s : Html.SiteSpec) : String :=
   match s.verdict with

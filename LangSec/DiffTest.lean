@@ -1,5 +1,3 @@
-import LangSec.Spec
-import LangSec.Core.Spec
 
 /-!
 # Differential test: inputs and the model side
@@ -12,7 +10,7 @@ This module holds the pure parts: a small deterministic random generator, the
 input generator, and the model's answer for a hole. The process handling is in
 `LangSec/Check/DiffTest.lean`.
 
-Inputs are biased towards characters that matter for SQL injection, and include
+Inputs are biased towards characters that matter for injection (SQL, shell, HTML), and include
 non-ASCII text, characters outside the Basic Multilingual Plane (which UTF-16
 languages store as two code units), and non-ASCII digits (which some languages
 count as digits). Lone surrogates are not generated: Lean's `Char` cannot hold
@@ -20,8 +18,6 @@ them (`docs/design.md`, §6).
 -/
 
 namespace LangSec.DiffTest
-
-open LangSec.Sql
 
 /-- A splitmix64 random generator. Deterministic, so a run can be repeated with its seed. -/
 structure Rng where
@@ -103,18 +99,5 @@ inductive Answer where
   | output (s : List Char)
   | accept (b : Bool)
   deriving DecidableEq, Repr
-
-/-- The model's answer for an input to a hole with guard `g`. -/
-def modelAnswer {d : Dialect} (g : HoleGuard d) (v : List Char) : Answer :=
-  match g.toGuard with
-  | .str _ enc => .output (enc v)
-  | .num accept => .accept (accept v)
-
-/-- The model's answer for an input to a hole of a generic site (shell, HTML). -/
-def coreModelAnswer {G : LangSec.Core.Lang} (g : LangSec.Core.Guard G) (v : List Char) : Answer :=
-  match g with
-  | .charset allowed => .accept (!v.isEmpty && v.all (· ∈ allowed))
-  | .validator _ accept _ => .accept (accept v)
-  | g => .output (g.encode v)
 
 end LangSec.DiffTest

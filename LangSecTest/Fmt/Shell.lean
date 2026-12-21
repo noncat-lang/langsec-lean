@@ -1,6 +1,6 @@
 import LangSec.Fmt.Spec
-import LangSec.Shell.Lang
-import LangSec.Shell.Encoders
+import LangSecTest.Reference.Shell.Lang
+import LangSecTest.Reference.Shell.Encoders
 
 /-!
 # Tests for the format core on the shell context

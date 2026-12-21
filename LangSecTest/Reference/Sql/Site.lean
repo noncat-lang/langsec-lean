@@ -1,5 +1,5 @@
-import LangSec.Sql.StringLit
-import LangSec.Sql.NumberLit
+import LangSecTest.Reference.Sql.StringLit
+import LangSecTest.Reference.Sql.NumberLit
 
 /-!
 # Query sites
