@@ -1,4 +1,5 @@
 import LangSec.Fmt.Build
+import LangSec.Fmt.Literal
 
 /-!
 # Building blocks: SQL (PostgreSQL and MySQL)
@@ -277,10 +278,22 @@ def lexer (d : Dialect) : Desc :=
     markers := ["comment", "op", "word"]
     code := ["word"] }
 
-/-- PostgreSQL (`standard_conforming_strings = on`). -/
-def postgres : Desc := lexer .postgres
+/-- `postgres`, with the state table still to be built. -/
+def postgresBuilt : Desc := lexer .postgres
 
-/-- MySQL (default `sql_mode`). -/
-def mysql : Desc := lexer .mysql
+/-- `mysql`, with the state table still to be built. -/
+def mysqlBuilt : Desc := lexer .mysql
+
+set_option maxRecDepth 100000 in
+/-- PostgreSQL (`standard_conforming_strings = on`); the state table as a literal (`Fmt.Literal`). -/
+@[implemented_by postgresBuilt]
+def postgres : Desc :=
+  { postgresBuilt with states := states_of% postgresBuilt, init := init_of% postgresBuilt }
+
+set_option maxRecDepth 100000 in
+/-- MySQL (default `sql_mode`); the state table as a literal (`Fmt.Literal`). -/
+@[implemented_by mysqlBuilt]
+def mysql : Desc :=
+  { mysqlBuilt with states := states_of% mysqlBuilt, init := init_of% mysqlBuilt }
 
 end LangSec.Fmt.Blocks.Sql

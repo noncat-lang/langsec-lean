@@ -22,3 +22,4 @@ import LangSec.Examples.ShellSpecs
 import LangSec.Examples.HtmlSpecs
 import LangSec.Examples.JsonSpecs
 import LangSec.Examples.AdHoc
+import LangSec.Examples.Kernel

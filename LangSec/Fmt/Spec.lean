@@ -336,6 +336,17 @@ inductive Verdict (F : Format) where
   /-- The inner site of a nested hole has a counterexample. -/
   | innerCounterexample (hole : Nat) (detail : String)
 
+/-- Whether a verdict is `proved`. -/
+def Verdict.isProved {F : Format} : Verdict F → Bool
+  | .proved _ => true
+  | _ => false
+
+theorem Verdict.exists_of_isProved {F : Format} {v : Verdict F} (h : v.isProved = true) :
+    ∃ A, v = .proved A := by
+  cases v with
+  | proved A => exact ⟨A, rfl⟩
+  | _ => simp [Verdict.isProved] at h
+
 /-- A verdict, without its format. -/
 inductive Outcome where
   | proved
@@ -447,11 +458,14 @@ where
     | .nil, .nil => true
     | .lit _ k, v => guardAccepts k v
     | .hole h k, .str x v => (h.guard.branchFor x).isSome && x.all s.fmt.C.valid && guardAccepts k v
-    | .rep _ _ _ body k, .rep items v => itemsOk body items && guardAccepts k v
+    | .rep _ _ _ body k, .rep items v => itemsOk (guardAccepts body) items && guardAccepts k v
     | _, _ => false
-  itemsOk (body : Tmpl Hole) : Val → Bool
+  -- Structural recursion on the template (not a mutual block, which would be compiled
+  -- by well-founded recursion), so that the kernel can evaluate it.
+  termination_by structural t _ => t
+  itemsOk (ok : Val → Bool) : Val → Bool
     | .inil => true
-    | .icons x rest => guardAccepts body x && itemsOk body rest
+    | .icons x rest => ok x && itemsOk ok rest
     | _ => false
 
 /-- Search a counterexample on every hole; one with a marker token if there is one. -/
@@ -604,6 +618,23 @@ lexes to the skeleton filled with the values (as read back). -/
 theorem verdict_sound {A : Analysis s.fmt Hole} (h : s.verdict = .proved A) {v : Val}
     (hv : s.Accepted v) : s.lexOf v = .ok (A.expected (guardSem s.fmt).read v) :=
   analyze_sound (guardSem s.fmt) (s.verdictN_proved h) hv
+
+/-- **(R) for a site**, as a statement: there is one skeleton such that for all values
+the guards let through, the text lexes to that skeleton filled with the values (as read
+back). -/
+def Sound : Prop :=
+  ∃ A : Analysis s.fmt Hole, ∀ v, s.Accepted v → s.lexOf v = .ok (A.expected (guardSem s.fmt).read v)
+
+/-- **A kernel-checked verdict.** `s.verdict.isProved = true` is a closed boolean
+equation, so the kernel can check it by evaluation:
+
+    theorem findCustomer_sound : findCustomer.Sound :=
+      SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+The proof then rests on the kernel alone, not on the compiled `lake exe check`. -/
+theorem sound_of_isProved (h : s.verdict.isProved = true) : s.Sound := by
+  obtain ⟨A, hA⟩ := Verdict.exists_of_isProved h
+  exact ⟨A, fun _ hv => s.verdict_sound hA hv⟩
 
 /-- **(R) for the inner site of a nested token.** If the inner site, seen through the
 codec `k` of the outer guard, is proved, then for all inner values the guards let

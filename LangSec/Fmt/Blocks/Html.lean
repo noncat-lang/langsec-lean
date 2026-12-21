@@ -1,4 +1,5 @@
 import LangSec.Fmt.Build
+import LangSec.Fmt.Literal
 
 /-!
 # Building block: HTML (the WHATWG tokenizer)
@@ -477,13 +478,19 @@ def state : St → SState St
       dflt := .drop (.rawText i 0)
       atEnd := .fail "unterminated raw text element", hole := false }
 
-/-- An HTML document, as the browser tokenizes it. -/
-def document : Desc :=
+/-- `document`, with the state table still to be built. -/
+def documentBuilt : Desc :=
   { build "HTML" all .data state with
     valid := fun c => c != '\x00' && c != '\r'
     attacks := ["<script>alert(1)</script>", "\"><script>", "' onmouseover='x", "&", "</textarea>"]
     sample := "a"
     markers := ["startTag", "endTag", "attrName", "comment"]
     decoders := [decodeRef] }
+
+set_option maxRecDepth 100000 in
+/-- An HTML document, as the browser tokenizes it; the state table as a literal. -/
+@[implemented_by documentBuilt]
+def document : Desc :=
+  { documentBuilt with states := states_of% documentBuilt, init := init_of% documentBuilt }
 
 end LangSec.Fmt.Blocks.Html
