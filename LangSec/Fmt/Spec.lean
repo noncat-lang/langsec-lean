@@ -96,6 +96,13 @@ def guardSem (F : Format) : HoleSem F Hole where
       obtain ⟨e, hmem, hrun⟩ := Guard.endsAt_sound he v hv T f a
       exact ⟨e, by simpa using hmem, hrun⟩
 
+/-- The holes of a template, in order. -/
+def holesOf : Tmpl Hole → List Hole
+  | .nil => []
+  | .lit _ k => holesOf k
+  | .hole h k => h :: holesOf k
+  | .rep _ _ _ body k => holesOf body ++ holesOf k
+
 namespace SiteSpec
 
 variable (s : SiteSpec)
@@ -103,6 +110,9 @@ variable (s : SiteSpec)
 def tmpl : Tmpl Hole := (Parts.toTmpl s.parts 0 .nil).1
 
 def holeCount : Nat := (Parts.toTmpl s.parts 0 .nil).2
+
+/-- The holes' guards, by hole number. -/
+def guards : List Guard := (holesOf s.tmpl).map (·.guard)
 
 def render (v : Val) : List Char := Fmt.render (guardSem s.fmt).enc s.tmpl v
 
@@ -182,11 +192,14 @@ def describe : AErr s.fmt Hole → String
   | .rep msg => s!"repetition: {msg}"
   | .finish msg => s!"at the end: {msg}"
 
-/-- Attack values for a hole: characters special somewhere, alone and inside text, the
-format's own attacks, and the empty value. -/
+/-- Attack values for a hole, built from the format's lexer: the format's own attacks,
+every character some state treats specially, alone and inside text, every pair of
+them (for up to 24 such characters), and the empty value. -/
 def attackValues (F : Format) (extra : List Char) : List (List Char) :=
   let cs := (extra ++ F.attackChars).eraseDups
-  F.attacks.map String.toList ++ cs.map (fun c => [c]) ++ cs.map (fun c => ['x', c, 'x']) ++ [[]]
+  let pairs := if cs.length ≤ 24 then cs.flatMap fun a => cs.map fun b => ['x', a, b, 'x'] else []
+  F.attacks.map String.toList ++ cs.map (fun c => [c]) ++ cs.map (fun c => ['x', c, 'x']) ++
+    pairs ++ [[]]
 
 /-- Positions where the tokens of two lexings differ. -/
 def diffPositions {F : Format} (a b : List F.L.Tok) : List Nat :=

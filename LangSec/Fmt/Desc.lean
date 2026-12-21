@@ -325,6 +325,65 @@ def format : Format where
   normalize := D.normalize
   shape t := (t : Tok).kind
 
+/-! ## Texts that cover the description (for tests; not trusted) -/
+
+/-- The characters to try in state `q`: those its rules name, and one other. -/
+def tryChars (q : Nat) : List Char :=
+  let named := (D.st q).rules.flatMap (·.1)
+  let other := ['a', 'b', 'Z', '0', '~', '#'].find? (fun c => !named.contains c)
+  named ++ other.toList
+
+/-- The state after character `c` in state `q`, if the lexer goes on. -/
+def next? (q : Nat) (c : Char) : Option Nat :=
+  match D.act q c with
+  | .go _ _ n => some n
+  | .close n =>
+    match D.act n c with
+    | .go _ _ n' => some n'
+    | _ => none
+  | .fail _ => none
+
+/-- Breadth-first: a shortest text from `init` to each reachable state. -/
+def pathsFrom (fuel : Nat) (todo : List (Nat × List Char)) (seen : List (Nat × List Char)) :
+    List (Nat × List Char) :=
+  match fuel, todo with
+  | 0, _ => seen
+  | _, [] => seen
+  | n + 1, (q, p) :: rest =>
+    if seen.any (·.1 == q) then pathsFrom n rest seen
+    else
+      let succ := (D.tryChars q).filterMap fun c => (D.next? q c).map fun q' => (q', p ++ [c])
+      pathsFrom n (rest ++ succ) (seen ++ [(q, p)])
+
+/-- Whether the input may end in `q`. -/
+def endsOk (q : Nat) : Bool :=
+  match (D.st q).atEnd with
+  | .fail _ => false
+  | _ => true
+
+/-- A shortest text from `q` to a state where the input may end. -/
+def completion (fuel : Nat) (todo : List (Nat × List Char)) (seen : List Nat) : Option (List Char) :=
+  match fuel, todo with
+  | 0, _ => none
+  | _, [] => none
+  | n + 1, (q, p) :: rest =>
+    if D.endsOk q then some p
+    else if seen.contains q then completion n rest seen
+    else
+      let succ := (D.tryChars q).filterMap fun c => (D.next? q c).map fun q' => (q', p ++ [c])
+      completion n (rest ++ succ) (q :: seen)
+
+/-- Texts that take every transition the description has from a reachable state, each
+completed to an end where possible, and the same texts cut short. -/
+def probeTexts : List (List Char) :=
+  let paths := D.pathsFrom 2000 [(D.init, [])] []
+  let full := paths.flatMap fun (q, p) => (D.tryChars q).map fun c =>
+    let t := p ++ [c]
+    match D.next? q c with
+    | some q' => t ++ ((D.completion 200 [(q', [])] []).getD [])
+    | none => t
+  (full ++ full.map fun t => t.take (t.length - 1)).eraseDups
+
 /-- Lex a string with the description. -/
 def lex (s : String) : Except Err (List Tok) := Core.Lexer.lex D.lexer s
 
