@@ -1,6 +1,6 @@
 name = "langsec"
 version = "0.1.0"
-defaultTargets = ["LangSec", "LangSecTest", "Demo", "check", "difftest", "axiom-audit", "db-cases", "shell-cases", "html-cases", "block-cases"]
+defaultTargets = ["LangSec", "LangSecTest", "Demo", "check", "difftest", "axiom-audit", "db-cases", "shell-cases", "html-cases", "block-cases", "reference-compare"]
 
 [[lean_lib]]
 name = "LangSec"
@@ -60,3 +60,9 @@ root = "LangSec.Check.HtmlCases"
 [[lean_exe]]
 name = "block-cases"
 root = "LangSec.Check.BlockCases"
+
+# Compares the building blocks of SQL, the shell and HTML with the version 1 models,
+# kept as reference oracles in LangSecTest/Reference.
+[[lean_exe]]
+name = "reference-compare"
+root = "LangSecTest.Reference.Main"

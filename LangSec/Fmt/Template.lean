@@ -64,6 +64,9 @@ structure Format where
   /-- Token kinds whose content is read as another language: its name, and whether it
   is code (then the content may not stay opaque). -/
   nested : K → Option (String × Bool) := fun _ => none
+  /-- Token kinds that are code of the language itself (identifiers and keywords of SQL):
+  a value may not be part of one, whatever its guard lets through. -/
+  code : K → Bool := fun _ => false
 
 /-- A format from a context whose token depends on the sub-mode only through its
 identity: the sub-modes are the token kinds, and the input may end where the context

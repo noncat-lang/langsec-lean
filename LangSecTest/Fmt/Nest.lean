@@ -31,7 +31,7 @@ def sshOuterRaw : SiteSpec where
 /-- A crontab line: five schedule fields, then the command, which is shell code. -/
 def cronLine : Desc where
   name := "crontab line"
-  states :=
+  states := List.toArray <|
     -- 0 .. 4: the schedule fields
     ((List.range 5).map fun i =>
       { name := s!"field {i}", kind := some "field",

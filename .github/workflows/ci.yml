@@ -37,6 +37,8 @@ jobs:
         run: scripts/test-check.sh
       - name: Test lake exe difftest
         run: scripts/test-difftest.sh
+      - name: SQL, shell and HTML blocks against the version 1 models
+        run: lake exe reference-compare --count 5000
       - name: Lexer model against PostgreSQL 17 and MySQL 8.4
         env:
           PGHOST: 127.0.0.1

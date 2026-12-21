@@ -1,4 +1,5 @@
 import LangSec.Fmt.Template
+import Std.Data.HashSet
 
 /-!
 # Format descriptions
@@ -44,11 +45,22 @@ inductive Out where
   | keep
   | drop
   | lit (cs : List Char)
+  /-- The text `cs`, then the character itself (`\\c` kept as `\\c`). -/
+  | prefixed (cs : List Char)
+  /-- Nothing yet: the character goes into the escape buffer, which may hold at most
+  `max` characters (more is an error). -/
+  | buffer (max : Nat)
+  /-- The escape ends with this character (which is dropped): the description's
+  decoder number `dec` turns the buffer into text, or rejects it. The buffer is emptied. -/
+  | flush (dec : Nat)
   deriving Repr, DecidableEq
 
 inductive Act where
   | go (toks : List Tok) (out : Out) (next : Nat)
   | close (next : Nat)
+  /-- Like `close`, but the content becomes a token of kind `kind` (none: dropped), and
+  the fixed tokens `toks` follow it. A value cannot leave its token this way. -/
+  | emit (kind : Option String) (toks : List Tok) (next : Nat)
   | fail (msg : String)
   deriving Repr, DecidableEq
 
@@ -70,7 +82,7 @@ structure StateD where
 /-- A format description. -/
 structure Desc where
   name : String
-  states : List StateD
+  states : Array StateD
   init : Nat := 0
   /-- The characters a value can contain at all. -/
   valid : Char → Bool := fun _ => true
@@ -84,6 +96,11 @@ structure Desc where
   /-- Token kinds whose content is read as another language: the kind, the language,
   and whether it is code (see `Format.nested`). -/
   nested : List (String × String × Bool) := []
+  /-- Token kinds that are code of the language itself (see `Format.code`). -/
+  code : List String := []
+  /-- Decoders of escape sequences, for `Out.flush`: the buffered characters in order,
+  to the text they stand for (`"amp"` to `"&"`), or `none` if the consumer rejects them. -/
+  decoders : List (List Char → Option (List Char)) := []
 
 namespace Desc
 
@@ -102,6 +119,8 @@ def act (q : Nat) (c : Char) : Act :=
 structure Mode where
   q : Nat
   acc : List Char
+  /-- The escape sequence being read, reversed. -/
+  buf : List Char := []
   deriving Repr, DecidableEq
 
 inductive Err where
@@ -115,21 +134,31 @@ def tokOf (q : Nat) (acc : List Char) : List Tok :=
   | some k => [⟨k, acc.reverse⟩]
   | none => []
 
-/-- What a character adds to the content, reversed. -/
-def outChars : Out → Char → List Char
-  | .keep, c => [c]
-  | .drop, _ => []
-  | .lit cs, _ => cs.reverse
+/-- What a character adds to the content (reversed), and the new escape buffer; `none`
+if the escape is rejected. -/
+def outStep : Out → Char → List Char → Option (List Char × List Char)
+  | .keep, c, b => some ([c], b)
+  | .drop, _, b => some ([], b)
+  | .lit cs, _, b => some (cs.reverse, b)
+  | .prefixed cs, c, b => some (c :: cs.reverse, b)
+  | .buffer max, c, b => if b.length < max then some ([], c :: b) else none
+  | .flush dec, _, b => ((D.decoders.getD dec fun _ => none) b.reverse).map fun t => (t.reverse, [])
 
 def step1 (m : Mode) (c : Char) : Except Err (List Tok × Mode) :=
   match D.act m.q c with
-  | .go toks out next => .ok (toks.reverse, ⟨next, outChars out c ++ m.acc⟩)
-  | .close _ => .error (.twoCloses (D.st m.q).name)
+  | .go toks out next =>
+    match D.outStep out c m.buf with
+    | some (δ, b) => .ok (toks.reverse, ⟨next, δ ++ m.acc, b⟩)
+    | none => .error (.unexpected c (D.st m.q).name "an escape sequence the model does not cover")
+  | .close _ | .emit .. => .error (.twoCloses (D.st m.q).name)
   | .fail msg => .error (.unexpected c (D.st m.q).name msg)
 
 def step (m : Mode) (c : Char) : Except Err (List Tok × Mode) :=
   match D.act m.q c with
-  | .close next => emitThen (D.tokOf m.q m.acc) (D.step1 ⟨next, []⟩ c)
+  | .close next => emitThen (D.tokOf m.q m.acc) (D.step1 ⟨next, [], []⟩ c)
+  | .emit k toks next =>
+    emitThen (toks.reverse ++ (k.map fun k => [⟨k, m.acc.reverse⟩]).getD [])
+      (D.step1 ⟨next, [], []⟩ c)
   | _ => D.step1 m c
 
 def finish (m : Mode) : Except Err (List Tok) :=
@@ -143,23 +172,28 @@ def lexer : Lexer where
   Mode := Mode
   Err := Err
   tokEq := inferInstance
-  init := ⟨D.init, []⟩
+  init := ⟨D.init, [], []⟩
   step := D.step
   finish := D.finish
 
 /-! ## The context -/
 
-def sub (s : Nat) (c : Char) : Option (Nat × List Char) :=
-  match D.act s c with
-  | .go [] out next => some (next, outChars out c)
+/-- A sub-mode: the state and the escape buffer. -/
+abbrev S := Nat × List Char
+
+def sub (s : S) (c : Char) : Option (S × List Char) :=
+  match D.act s.1 c with
+  | .go [] out next => (D.outStep out c s.2).map fun (δ, b) => ((next, b), δ)
   | _ => none
 
-def leave (s : Nat) (c : Char) : Option (Leave D.lexer Unit) :=
-  match D.act s c with
+def leave (s : S) (c : Char) : Option (Leave D.lexer Unit) :=
+  match D.act s.1 c with
   | .close next =>
     match D.act next c with
-    | .close _ => none
-    | _ => if (D.st s).kind.isSome then some (.reprocess fun _ => (⟨next, []⟩ : Mode)) else none
+    | .close _ | .emit .. => none
+    | _ =>
+      if (D.st s.1).kind.isSome then some (.reprocess fun _ => (⟨next, [], []⟩ : Mode))
+      else none
   | _ => none
 
 def specials (s : Nat) : List Char := (D.st s).rules.flatMap (·.1)
@@ -212,28 +246,33 @@ theorem tokOf_some {s : Nat} (h : (D.st s).kind.isSome = true) (acc : List Char)
   | some k => rfl
 
 def context : Context D.lexer where
-  S := Nat
+  S := S
   sEq := inferInstance
   F := Unit
-  toMode s _ acc := (⟨s, acc⟩ : Mode)
-  tok s _ acc := D.tok s acc
+  toMode s _ acc := (⟨s.1, acc, s.2⟩ : Mode)
+  tok s _ acc := D.tok s.1 acc
   sub := D.sub
   sub_ok {s c s' δ} h _ acc := by
-    show D.step ⟨s, acc⟩ c = _
+    show D.step ⟨s.1, acc, s.2⟩ c = _
     unfold sub at h
     unfold step step1
     split at h
     · rename_i out next ha
-      simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      simp only [ha]
-      rfl
+      cases ho : D.outStep out c s.2 with
+      | none => simp [ho] at h
+      | some r =>
+        obtain ⟨δ', b⟩ := r
+        simp only [ho, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        simp only [ha, ho]
+        rfl
     · contradiction
   leave := D.leave
   leave_consume {s c k} h := by
     unfold leave at h
     split at h
     · split at h
+      · contradiction
       · contradiction
       · split at h <;> simp at h
     · contradiction
@@ -243,46 +282,49 @@ def context : Context D.lexer where
     · rename_i next ha
       split at h
       · contradiction
-      · rename_i hn
+      · contradiction
+      · rename_i hn hn'
         split at h
         · rename_i hk
           simp only [Option.some.injEq] at h
           cases h
-          show D.step ⟨s, acc⟩ c = emitThen [D.tok s acc.reverse] (D.step ⟨next, []⟩ c)
-          have h2 : D.step ⟨next, []⟩ c = D.step1 ⟨next, []⟩ c := by
+          show D.step ⟨s.1, acc, s.2⟩ c = emitThen [D.tok s.1 acc.reverse] (D.step ⟨next, [], []⟩ c)
+          have h2 : D.step ⟨next, [], []⟩ c = D.step1 ⟨next, [], []⟩ c := by
             unfold step
             split
             · rename_i n' hc
               exact absurd hc (hn n')
+            · rename_i k' t' n' hc
+              exact absurd hc (hn' k' t' n')
             · rfl
           rw [h2, ← D.tokOf_some hk]
           unfold step
           simp only [ha]
         · contradiction
     · contradiction
-  final := D.final
+  final s := D.final s.1
   final_ok {s} h _ acc := by
-    show D.finish ⟨s, acc⟩ = _
+    show D.finish ⟨s.1, acc, s.2⟩ = _
     unfold final at h
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     unfold finish
     simp only [h.2, List.reverse_nil, List.nil_append]
     rw [D.tokOf_some h.1 acc]
     rfl
-  recognize m := if D.holeCtx m.q then .ok (m.q, (), m.acc)
+  recognize m := if D.holeCtx m.q then .ok ((m.q, m.buf), (), m.acc)
     else .error s!"state {(D.st m.q).name} is not a place for a value"
   recognize_ok {m s f A} h := by
-    change (if D.holeCtx m.q then Except.ok (m.q, (), m.acc) else _) = _ at h
+    change (if D.holeCtx m.q then Except.ok ((m.q, m.buf), (), m.acc) else _) = _ at h
     split at h
     · simp only [Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, -, rfl⟩ := h
       rfl
     · contradiction
   valid := D.valid
-  holeCtx := D.holeCtx
-  after := D.after
-  after_after := D.after_after
-  specials := D.specials
+  holeCtx s := D.holeCtx s.1
+  after s := (D.after s.1, s.2)
+  after_after s := by simp only [D.after_after]
+  specials s := D.specials s.1
   plain {s c} hs _ hc := by
     unfold holeCtx at hs
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hs
@@ -302,7 +344,7 @@ def errText : Err → String
 
 /-- The characters some state treats specially, and the decoded text of the rules. -/
 def specialChars : List Char :=
-  (D.states.flatMap fun s => s.rules.flatMap (·.1)).eraseDups
+  (D.states.toList.flatMap fun s => s.rules.flatMap (·.1)).eraseDups
 
 /-- The format. -/
 def format : Format where
@@ -312,11 +354,11 @@ def format : Format where
   fEq := inferInstance
   K := Option String
   kEq := inferInstance
-  key s := (D.st s).kind
+  key s := (D.st s.1).kind
   tok_key {s s'} h _ c := by
-    show D.tok s c = D.tok s' c
+    show D.tok s.1 c = D.tok s'.1 c
     simp only [tok, h]
-  finalF s _ := D.final s
+  finalF s _ := D.final s.1
   finalF_ok h acc := D.context.final_ok h () acc
   name := D.name
   tokText := tokText
@@ -328,36 +370,56 @@ def format : Format where
   normalize := D.normalize
   shape t := (t : Tok).kind
   nested k := k.bind fun kind => (D.nested.find? (·.1 == kind)).map (·.2)
+  code k := k.any D.code.contains
 
 /-! ## Texts that cover the description (for tests; not trusted) -/
 
-/-- The characters to try in state `q`: those its rules name, and one other. -/
+/-- The list without repetitions, in order of first occurrence. -/
+def _root_.LangSec.Fmt.Desc.dedup (xs : List (List Char)) : List (List Char) :=
+  (xs.foldl (fun (seen, out) x => if seen.contains x then (seen, out) else (seen.insert x, x :: out))
+    ((∅ : Std.HashSet (List Char)), [])).2.reverse
+
+/-- The characters to try in state `q`: one for each different action its rules name,
+and one the rules do not name. -/
 def tryChars (q : Nat) : List Char :=
-  let named := (D.st q).rules.flatMap (·.1)
-  let other := ['a', 'b', 'Z', '0', '~', '#'].find? (fun c => !named.contains c)
-  named ++ other.toList
+  let rules := (D.st q).rules
+  let named := rules.flatMap (·.1)
+  let reps := (rules.foldl (fun (acc : List (Act × Char)) r =>
+    match r.1.find? fun c => (D.act q c) == r.2 with
+    | some c => if acc.any (·.1 == r.2) then acc else acc ++ [(r.2, c)]
+    | none => acc) []).map (·.2)
+  let other := ['a', 'b', 'Z', '0', '~', '#', 'é'].find? (fun c => !named.contains c)
+  reps ++ other.toList
 
 /-- The state after character `c` in state `q`, if the lexer goes on. -/
 def next? (q : Nat) (c : Char) : Option Nat :=
   match D.act q c with
   | .go _ _ n => some n
-  | .close n =>
+  | .close n | .emit _ _ n =>
     match D.act n c with
     | .go _ _ n' => some n'
     | _ => none
   | .fail _ => none
 
 /-- Breadth-first: a shortest text from `init` to each reachable state. -/
-def pathsFrom (fuel : Nat) (todo : List (Nat × List Char)) (seen : List (Nat × List Char)) :
-    List (Nat × List Char) :=
-  match fuel, todo with
-  | 0, _ => seen
-  | _, [] => seen
-  | n + 1, (q, p) :: rest =>
-    if seen.any (·.1 == q) then pathsFrom n rest seen
-    else
-      let succ := (D.tryChars q).filterMap fun c => (D.next? q c).map fun q' => (q', p ++ [c])
-      pathsFrom n (rest ++ succ) (seen ++ [(q, p)])
+def paths : Array (Option (List Char)) := Id.run do
+  let n := D.states.size
+  let mut best : Array (Option (List Char)) := Array.replicate (n + 1) none
+  if D.init < n then best := best.set! D.init (some [])
+  let mut frontier := [D.init]
+  for _ in [0:n + 1] do
+    let mut next := []
+    for q in frontier do
+      let p := (best[q]?).join.getD []
+      for c in D.tryChars q do
+        match D.next? q c with
+        | some q' =>
+          if q' < n && (best[q']?).join.isNone then
+            best := best.set! q' (some (p ++ [c]))
+            next := q' :: next
+        | none => pure ()
+    frontier := next.reverse
+  return best
 
 /-- Whether the input may end in `q`. -/
 def endsOk (q : Nat) : Bool :=
@@ -365,30 +427,41 @@ def endsOk (q : Nat) : Bool :=
   | .fail _ => false
   | _ => true
 
-/-- A shortest text from `q` to a state where the input may end. -/
-def completion (fuel : Nat) (todo : List (Nat × List Char)) (seen : List Nat) : Option (List Char) :=
-  match fuel, todo with
-  | 0, _ => none
-  | _, [] => none
-  | n + 1, (q, p) :: rest =>
-    if D.endsOk q then some p
-    else if seen.contains q then completion n rest seen
-    else
-      let succ := (D.tryChars q).filterMap fun c => (D.next? q c).map fun q' => (q', p ++ [c])
-      completion n (rest ++ succ) (q :: seen)
+/-- A short text from each state to a state where the input may end. -/
+def completions : Array (Option (List Char)) := Id.run do
+  let n := D.states.size
+  let mut best : Array (Option (List Char)) :=
+    (Array.range n).map fun q => if D.endsOk q then some [] else none
+  for _ in [0:64] do
+    let mut changed := false
+    for q in [0:n] do
+      if (best[q]?).join.isNone then
+        for c in D.tryChars q do
+          if (best[q]?).join.isNone then
+            match D.next? q c with
+            | some q' =>
+              match (best[q']?).join with
+              | some t => best := best.set! q (some (c :: t)); changed := true
+              | none => pure ()
+            | none => pure ()
+    if !changed then break
+  return best
 
 /-- Texts that take every transition the description has from a reachable state, each
 completed to an end where possible, and the same texts cut short. -/
 def probeTexts : List (List Char) :=
-  let paths := D.pathsFrom 2000 [(D.init, [])] []
-  let full := paths.flatMap fun (q, p) => (D.tryChars q).map fun c =>
-    let t := p ++ [c]
-    match D.next? q c with
-    | some q' => t ++ ((D.completion 200 [(q', [])] []).getD [])
-    | none => t
-  (full ++ full.map fun t => t.take (t.length - 1)).eraseDups
+  let ps := D.paths
+  let cs := D.completions
+  let full := (List.range D.states.size).flatMap fun q =>
+    match (ps[q]?).join with
+    | none => []
+    | some p => (D.tryChars q).map fun c =>
+      let t := p ++ [c]
+      match D.next? q c with
+      | some q' => t ++ ((cs[q']?).join.getD [])
+      | none => t
+  dedup (full ++ full.map fun t => t.take (t.length - 1))
 
-/-- Lex a string with the description. -/
 def lex (s : String) : Except Err (List Tok) := Core.Lexer.lex D.lexer s
 
 end Desc

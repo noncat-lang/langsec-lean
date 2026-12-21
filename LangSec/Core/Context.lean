@@ -1,5 +1,5 @@
 import LangSec.Core.Lexer
-import LangSec.Encoder.Table
+import LangSec.Core.Table
 
 /-!
 # Contexts: where a value may go

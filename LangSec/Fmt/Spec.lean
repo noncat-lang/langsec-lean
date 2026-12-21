@@ -488,6 +488,8 @@ def innerSite (n : Nested) (k : Codec) : SiteSpec :=
 /-- The checks after the analysis: declared inner languages and nested sites. -/
 def problem (A : Analysis s.fmt Hole) (inner : SiteSpec → Outcome) : Option Problem :=
   let roles := (Skel.holeKeys A.skel).findSome? fun (h, key) =>
+    if s.fmt.code key then some (Problem.notProved
+      s!"hole {h.idx}: the value would be part of a token that is code of {s.fmt.name} (an identifier or keyword); write one fixed text per allowed name instead") else
     match s.fmt.nested key, h.role with
     | some (lang, _), .plain => some (Problem.noContract
         s!"hole {h.idx}: the content of this token is read as {lang}; model the inner site (Part.nest) or mark the value opaque with a reason")

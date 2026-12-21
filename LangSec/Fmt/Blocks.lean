@@ -29,7 +29,7 @@ reads them. Text after the last newline is not a line for `wc -l`: the input mus
 with a newline, or the last line is dropped. -/
 def lines : Desc where
   name := "coreutils lines (wc -l)"
-  states := [
+  states := #[
     { name := "line start", kind := some "line", rules := [(['\n'], .close 2)],
       dflt := .go [] .keep 1, atEnd := .drop [] },
     { name := "line", kind := some "line", rules := [(['\n'], .close 2)],
@@ -42,7 +42,7 @@ def lines : Desc where
 /-- NUL-terminated records: `find -print0`, `xargs -0`, `sort -z`. -/
 def nulRecords : Desc where
   name := "coreutils NUL-terminated records"
-  states := [
+  states := #[
     { name := "record start", kind := some "record", rules := [(['\x00'], .close 2)],
       dflt := .go [] .keep 1, atEnd := .drop [] },
     { name := "record", kind := some "record", rules := [(['\x00'], .close 2)],
@@ -90,7 +90,7 @@ def lineBreaks : List Char :=
 empty fields count, and `"".split(sep)` is `[""]`. -/
 def split (sep : Char) : Desc where
   name := s!"python str.split({repr sep})"
-  states := [
+  states := #[
     { name := "field", kind := some "field", rules := [([sep], .close 1)],
       dflt := .go [] .keep 0 },
     { name := "separator", rules := [([sep], .go [] .drop 0)],
@@ -100,7 +100,7 @@ def split (sep : Char) : Desc where
 whitespace give no field. -/
 def splitWs : Desc where
   name := "python str.split()"
-  states := [
+  states := #[
     { name := "between", kind := some "field", rules := [(spaceChars, .go [] .drop 0)],
       dflt := .go [] .keep 1, atEnd := .drop [] },
     { name := "field", kind := some "field", rules := [(spaceChars, .close 0)],
@@ -109,7 +109,7 @@ def splitWs : Desc where
 /-- `text.splitlines()`: a final line break gives no empty line; `\r\n` is one break. -/
 def splitlines : Desc where
   name := "python str.splitlines()"
-  states := [
+  states := #[
     { name := "line start", kind := some "line", rules := [(lineBreaks, .close 2)],
       dflt := .go [] .keep 1, atEnd := .drop [] },
     { name := "line", kind := some "line", rules := [(lineBreaks, .close 2)],
@@ -127,7 +127,7 @@ no fields. The end of the input inside quotes is rejected (Python accepts it unl
 `strict`; rejecting is the safe side). Tokens: `field`, and `eor` after each record. -/
 def csvReader : Desc where
   name := "python csv.reader (excel)"
-  states := [
+  states := #[
     -- 0
     { name := "record start", kind := some "field",
       rules := [([','], .close 6), (['\n'], .go [eor] .drop 0), (['\r'], .go [eor] .drop 5),
@@ -198,7 +198,7 @@ dropped. Empty fields are tokens of kind `empty`, so that whether a field is emp
 visible in the tokens. -/
 def split (sep : Char) : Desc where
   name := s!"java String.split({repr sep})"
-  states := [
+  states := #[
     { name := "field start", kind := some "empty", rules := [([sep], .close 2)],
       dflt := .go [] .keep 1 },
     { name := "field", kind := some "field", rules := [([sep], .close 2)],

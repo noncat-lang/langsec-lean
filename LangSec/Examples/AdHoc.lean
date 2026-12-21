@@ -44,7 +44,7 @@ private def hexDigits : List Char := "0123456789abcdef".toList
 empty line separates groups; `\\`, `\n`, `\t`, `\:` and `\xHH` are escapes. -/
 def vlsReader : Desc where
   name := "vls document"
-  states := [
+  states := List.toArray <| [
     -- 0
     { name := "line start", kind := some "name",
       rules := [(['\n'], .go [⟨"group", []⟩] .drop 0), (['\\'], .go [] .drop 2),
