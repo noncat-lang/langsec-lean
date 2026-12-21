@@ -400,10 +400,8 @@ def parsed (s : SiteSpec) (v : Val) : Except s.fmt.L.Err (List s.fmt.L.Tok) :=
 /-- Search a counterexample on hole `i`, with `n` items per repetition. -/
 def searchHole (i : Nat) (n : Nat) : Option (Counterexample s.fmt) :=
   let F := s.fmt
-  let base := valsFor (fun h => sampleFor F h.guard) n s.tmpl
-  let alt := valsFor (fun h => sample2For F h.guard) n s.tmpl
-  match s.parsed base, s.parsed alt with
-  | .ok bt, .ok at' =>
+  match bases n with
+  | some (bt, at') =>
     let free := diffPositions bt at'
     let found := (attackValues F []).filterMap fun a =>
       if !a.all F.C.valid then none else
@@ -418,8 +416,32 @@ def searchHole (i : Nat) (n : Nat) : Option (Counterexample s.fmt) :=
         | .error _ => false) with
     | some cx => some cx
     | none => found.head?
-  | _, _ => none
+  | none => none
 where
+  /-- Harmless values for every hole, and a second set, such that both texts lex: the
+  first pair of candidates that works (a value that fits one place, `a` in a word, may
+  not fit another, a number). -/
+  bases (n : Nat) : Option (List s.fmt.L.Tok × List s.fmt.L.Tok) :=
+    let F := s.fmt
+    let cands (h : Hole) : List (List Char) :=
+      ((sampleCands F).filter fun v => (h.guard.branchFor v).isSome && v.all F.C.valid).eraseDups
+    -- The first set takes candidate `k1` of each hole; the second takes `k2`, and for
+    -- every hole with two candidates or more a different one than the first set: the
+    -- positions where the two token lists differ are the holes' own.
+    let pick (k : Nat) (h : Hole) : List Char :=
+      let cs := cands h
+      if cs.isEmpty then sampleFor F h.guard else cs.getD (k % cs.length) []
+    let pick2 (k1 k2 : Nat) (h : Hole) : List Char :=
+      let cs := cands h
+      if cs.isEmpty then sampleFor F h.guard else
+      let i := if k2 % cs.length = k1 % cs.length then (k1 + 1) % cs.length else k2 % cs.length
+      cs.getD i []
+    let ks := List.range (sampleCands F).length
+    (ks.flatMap fun k1 => (ks.filter (· != k1)).map fun k2 => (k1, k2)).findSome? fun (k1, k2) =>
+      match s.parsed (valsFor (fun h => pick k1 h) n s.tmpl),
+          s.parsed (valsFor (fun h => pick2 k1 k2 h) n s.tmpl) with
+      | .ok bt, .ok at' => some (bt, at')
+      | _, _ => none
   /-- Whether the guards let the values through (decidable form of `Accepted`). -/
   guardAccepts : Tmpl Hole → Val → Bool
     | .nil, .nil => true

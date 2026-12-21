@@ -63,7 +63,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Building blocks against Python, Java, wc and ls
+      - name: Building blocks against Python, Java, Node, wc and ls
         run: scripts/test-blocks.sh
       - name: Demos
         run: scripts/test-demos.sh

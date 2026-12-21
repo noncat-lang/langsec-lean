@@ -9,6 +9,7 @@ import LangSecTest.Html.Sites
 import LangSecTest.Fmt.Shell
 import LangSecTest.Fmt.AdHoc
 import LangSecTest.Fmt.Nest
+import LangSecTest.Fmt.Stack
 import LangSecTest.Reference.Examples.Sites
 import LangSecTest.Reference.Examples.Specs
 import LangSecTest.Reference.Examples.ShellSpecs

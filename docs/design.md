@@ -346,17 +346,20 @@ The generic core of version 1 stays the foundation:
 
 On top of it, a **format description**: states, character classes and actions
 (add decoded text to the token, end the token and consume or re-read the
-character, emit a separator; push or pop a stack is still to come, §14). The
+character, emit a separator, push a return state on a stack or pop one). The
 library builds a `Core.Lexer` and a `Core.Context` from every description and
 proves their obligations once, generically; a concrete description needs no
-proof. The stack is meant to live in the context's *frame*, which a value cannot
-change, so that nesting (brackets, JSON-like structure) is covered by the same
-proofs; until then, nesting is unrolled to a fixed depth in the states. Token kinds are
+proof. The stack lives in the context's *frame*, which a value cannot change:
+inside a token only steps without tokens and without stack operations run. So
+nesting (nested comments, brackets, JSON) is covered by the same proofs, at any
+depth. The input may end only with an empty stack. Token kinds are
 part of the description, so tokens of different states can be the same kind
 (§2.1).
 
-There is no parser generator for now. Context-free building blocks (`json`) are
-built by hand on the description; a generator follows if their number grows.
+There is no parser generator for now. Context-free building blocks are built by
+hand on the description, as a deterministic pushdown automaton for the grammar
+(`Blocks.Json.document`: `[` and `{` push the state after the value, `]` and `}`
+pop it); a generator follows if their number grows.
 
 ## 9. From source code to the model, and testing the model
 
@@ -386,7 +389,7 @@ Test inputs are biased towards the characters that are special somewhere
   not in the kernel. A kernel-checked statement for one site comes from a
   theorem proved by `decide`; today that works for small hand-written blocks
   (`ls -b | wc -l` in about a second), not for blocks made with `Fmt.build`
-  (SQL, shell, HTML), whose state numbering uses a hash map the kernel cannot
+  (SQL, shell, HTML, JSON), whose state numbering uses a hash map the kernel cannot
   evaluate (§14).
 * That the building blocks match the real systems and runtimes: tested in CI
   for the versions and settings stated there, not proved.
@@ -469,10 +472,18 @@ The SQL, shell and HTML blocks agree with the version 1 oracles on every
 compared text except the documented differences: the shell block reads a quoted
 keyword as the command name (`'if'`) as a word, where version 1 failed closed,
 and a quoted digit before a redirection (`'2'>x`) as a word, where version 1 read
-an IO number (in POSIX only unquoted digits are one; dash and bash agree); the SQL
-block fails closed on PostgreSQL comments nested
-deeper than 8. They are also compared, as before, with PostgreSQL 17 and
-MySQL 8.4, dash and bash, and html5lib.
+an IO number (in POSIX only unquoted digits are one; dash and bash agree).
+PostgreSQL comments nest to any depth in both (the block counts them on its
+stack). They are also compared, as before, with PostgreSQL 17 and MySQL 8.4,
+dash and bash, and html5lib.
+
+The JSON block (`Blocks.Json.document`, with the guards `pyDumps`,
+`jsStringify`, `escapeInString` and `integer`) is compared in CI with Python's
+`json.loads` (the tokens of the parsed value, keys in order) and Node's
+`JSON.parse`, on generated texts, the probe texts of every transition and
+documents nested up to 200 deep. Of the texts the block rejects, `json.loads`
+accepts only the documented fail-closed cases: `NaN`, `±Infinity` and `\u`
+escapes of surrogates. Examples: `LangSec/Examples/JsonSpecs.lean`.
 
 Verdicts that changed with the migration are all sharper, each with a
 counterexample that the real system confirms:
@@ -488,17 +499,19 @@ counterexample that the real system confirms:
 
 ### Known limits
 
-* **The blocks are finite-state.** `Desc` has no stack yet (§8): nesting is
-  unrolled to a fixed depth, and deeper input fails closed (PostgreSQL's nested
-  comments: depth 8). Context-free consumers with unbounded nesting (`json`)
-  need the stack in the frame, which is not implemented.
+* **Parsers' depth limits** are not modelled: the blocks accept any nesting
+  depth, a real parser may reject a very deep document (Python's recursion
+  limit). That is a rejection, never another reading.
 * **No kernel check for built blocks.** `decide` reduces the verdict of a small
   hand-written block, not of the blocks made with `Fmt.build` (§10).
 * **Separators of one character.** `Py.split` and `Java.split` take a character;
   `split(", ")` and regular-expression separators are not in the catalogue.
 * **The catalogue is small**: coreutils lines and NUL records, Python `split`,
-  `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`. No
-  JavaScript blocks yet, no `json`.
+  `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`, JSON
+  (`json.loads`, `JSON.parse`) with `json.dumps(..., ensure_ascii=False)` and
+  `JSON.stringify`. Python's default `json.dumps(s)` (`ensure_ascii=True`)
+  escapes every non-ASCII character, which a replacement table cannot list; it
+  needs a codec computed per character and is not in the catalogue yet.
 * **Lossy layers in a nest** are supported when all branches of the outer guard
   share one codec; otherwise the nested site is *not proved*.
 * **`csv.writer` with one empty field**: the writer's special case (`""`) is a

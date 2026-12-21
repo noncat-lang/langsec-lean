@@ -89,6 +89,7 @@ Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
 | PostgreSQL, MySQL | `Blocks.Sql.postgres`, `Blocks.Sql.mysql` |
 | `sh -c` command line (POSIX sh; dash and bash agree on it) | `Blocks.Sh.command` |
 | an HTML document or fragment (HTML5 tokenizer) | `Blocks.Html.document` |
+| JSON: Python `json.loads`, JavaScript `JSON.parse` | `Blocks.Json.document` |
 | lines (`wc -l`, `while read -r`) | `Blocks.Coreutils.lines` |
 | NUL-terminated records (`find -print0`, `xargs -0`) | `Blocks.Coreutils.nulRecords` |
 | Python `s.split(c)`, `s.split()`, `s.splitlines()` | `Blocks.Py.split c`, `Blocks.Py.splitWs`, `Blocks.Py.splitlines` |
@@ -102,8 +103,9 @@ compared with the real system or runtime in CI.
 A consumer that matches no block (a hand-written reader, a loop over
 characters, a regular expression with groups) is written as a `Desc`: states,
 characters and actions (keep a character, drop it, add decoded text, close the
-token, emit a separator, fail). `vlsReader` in `LangSec/Examples/AdHoc.lean` and
-`cronLine` in `LangSecTest/Fmt/Nest.lean` are examples. Model the reader as it
+token, emit a separator, push a return state or pop one for nesting, fail). `vlsReader` in `LangSec/Examples/AdHoc.lean` and
+`cronLine` in `LangSecTest/Fmt/Nest.lean` are examples; `Blocks.Json.document`
+shows nesting with the stack. Model the reader as it
 is, including what it rejects; let it fail (`.fail "..."`) on whatever you do
 not model. Then test it against the real reader (step 4). Only deterministic,
 context-free readers fit; for anything beyond that (length prefixes,
@@ -150,6 +152,12 @@ Ready-made guards for common library functions:
   `Encode.forHtml`, `forHtmlContent` and `forHtmlAttribute` as
   `Blocks.Html.owaspForHtml`, `Blocks.Html.owaspForHtmlContent`,
   `Blocks.Html.owaspForHtmlAttribute`;
+- JSON: `Blocks.Json.pyDumps` (`json.dumps(s, ensure_ascii=False)`, quotes
+  included, as a value), `Blocks.Json.jsStringify` (`JSON.stringify(s)`),
+  `Blocks.Json.escapeInString` (the same escapes inside quotes of the constant
+  text), `Blocks.Json.integer` (`-?(0|[1-9][0-9]*)`). Python's default
+  `json.dumps(s)` (`ensure_ascii=True`) is not in the catalogue: report it as not
+  modelled;
 - ad hoc: `Blocks.Coreutils.lsB` (`ls -b`), `Blocks.Py.csvField` and
   `Blocks.Py.csvOnlyField` (`csv.writer`).
 
@@ -190,7 +198,10 @@ lake exe check MyModel          # or: lake exe check --json MyModel
 - `PROVED`: (R) for every value the guards let through, provided the model
   matches the code (step 4). Lossy holes and opaque tokens are listed.
 - `COUNTEREXAMPLE`: a concrete value, the text it produces, the tokens the
-  consumer sees and the tokens expected. This is a real finding.
+  consumer sees and the tokens expected. This is a real finding. When the tokens
+  are a lexer error (`01` as a JSON number, an unterminated string), the consumer
+  rejects the text: report it as broken output rather than an injection, unless
+  another value from the same search reads as different tokens.
 - `NOT PROVED`: with the reason, for example:
   - a hole in a code position: a SQL keyword or identifier (`ORDER BY <hole>`
     with a value that cannot break out is still not data), the command name in a

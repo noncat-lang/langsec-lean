@@ -33,7 +33,22 @@ def blocks : List (String × Desc × List Char) :=
    ("py.split", Py.splitWs, [' ', 'a', '\t', '\u3000', '\x1c', '\x85']),
    ("py.splitlines", Py.splitlines, ['\n', '\r', 'a', '\x0b', '\u2028', '\x1f']),
    ("py.csv", Py.csvReader, [',', '"', '\n', '\r', 'a']),
-   ("java.split,", Java.split ',', [',', 'a', ' '])]
+   ("java.split,", Java.split ',', [',', 'a', ' ']),
+   ("json", Json.document, ['[', ']', '{', '}', '"', ',', ':', '1', '\\', ' '])]
+
+/-- Texts for the JSON block beyond the generated ones: escapes, numbers, deep nesting. -/
+def jsonTexts : List String :=
+  ["{\"a\": [1, -2.5e3, true, null, {\"b\": \"x\\u00e9\\n\"}], \"c\": {}}",
+   "\"\\u0041\\u00e9\\u20ac\"", "\"\\ud83d\\ude00\"", "\"\\ud800\"", "\"\\/\\b\\f\\r\\t\"",
+   "0", "-0", "01", "1.", ".5", "1e5", "1E+5", "1e-5", "-", "1.5e", "NaN", "Infinity", "-Infinity",
+   "true", "tru", "truex", "nul", " [ ] ", "[1,]", "{\"a\":1,}", "{\"a\" 1}", "{1:2}",
+   "\"a\u0001b\"", "\"\x7f\"", "\"é😀\"", "[] []", "", " ", "\u00a01"] ++
+  ([5, 50, 200].flatMap fun k =>
+    let o := String.join (List.replicate k "[")
+    let c := String.join (List.replicate k "]")
+    let oo := String.join (List.replicate k "{\"k\":")
+    let cc := String.join (List.replicate k "}")
+    [o ++ c, o ++ "1" ++ c, o ++ String.join (List.replicate (k - 1) "]"), oo ++ "1" ++ cc])
 
 /-- Every string over `cs` up to length `n`. -/
 def allStrings (cs : List Char) : Nat → List (List Char)
@@ -51,7 +66,8 @@ def blockCase (id : String) (D : Desc) (t : List Char) : Json :=
 /-- The guards under test. -/
 def encoders : List (String × Fmt.Guard) :=
   [("py.csvfield", Py.csvField), ("py.csvonlyfield", Py.csvOnlyField),
-   ("py.shlex", Py.shlexQuote), ("coreutils.ls-b", Coreutils.lsB)]
+   ("py.shlex", Py.shlexQuote), ("coreutils.ls-b", Coreutils.lsB),
+   ("py.json.dumps", Json.pyDumps), ("js.stringify", Json.jsStringify)]
 
 def encCase (id : String) (g : Fmt.Guard) (v : List Char) : Option Json :=
   if (g.branchFor v).isSome then
@@ -74,6 +90,11 @@ def cases (seed : UInt64) (count : Nat) : List Json := Id.run do
       let (c, r''') := r.pick alpha
       r := r'''
       out := out.push (blockCase id D (t.take k ++ [c] ++ t.drop k))
+    -- Texts that take every transition, nesting included.
+    for t in D.probeTexts do
+      out := out.push (blockCase id D t)
+  for t in jsonTexts do
+    out := out.push (blockCase "json" Json.document t.toList)
   let values := seedInputs ++ inputs (seed + 3) count ++
     ["a,b", "a\"b", "a\r\nb", "", " ", "a b", "a\\b", "-x", "\x01\x7f"].map String.toList
   for (id, g) in encoders do

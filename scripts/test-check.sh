@@ -54,6 +54,10 @@ check_module LangSec.Examples.ShellSpecs '{"convertShlex": "proved", "grepSingle
 check_module LangSec.Examples.HtmlSpecs '{"greeting": "proved", "profileLink": "proved",
   "imgAltNoQuote": "counterexample", "commentRaw": "counterexample", "linkFullUrl": "not-proved",
   "onclickHandler": "not-proved", "scriptString": "not-proved"}'
+check_module LangSec.Examples.JsonSpecs '{"profileRaw": "counterexample",
+  "profileQuoteOnly": "counterexample", "profileEscaped": "proved", "profileDumps": "proved",
+  "tagsStringify": "proved", "orderRaw": "counterexample", "orderDigits": "counterexample",
+  "orderInteger": "proved", "nestedWrongDepth": "not-proved"}'
 
 lake build CheckFixtures.Sorry >/dev/null 2>&1 || true
 out=$(lake exe check --json CheckFixtures.Sorry || true)
