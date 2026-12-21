@@ -37,7 +37,7 @@ def toks (D : Desc) (s : String) : Option (List (String × String)) :=
 #guard Json.pyDumpsAscii.encode "a\"é😀\x7f\n".toList == "\"a\\\"\\u00e9\\ud83d\\ude00\\u007f\\n\"".toList
 #guard Json.pyDumpsAscii.read "a\"é😀".toList == "a\"é😀".toList
 -- The states of a string read every such escape back (`Desc.uescOk`).
-#guard Json.document.format.C.uesc (Json.documentBuilt.init, []) == none
+#guard Json.document.format.C.uesc .u (Json.documentBuilt.init, []) == none
 
 /-! ## Verdicts -/
 

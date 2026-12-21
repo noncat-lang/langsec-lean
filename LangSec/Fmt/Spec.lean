@@ -130,8 +130,12 @@ def guardSem (F : Format) : HoleSem F Hole where
   enc h := h.guard.encode
   read h := h.guard.read
   acc h := h.guard.Accepts F.C
-  ends h s0 := (h.guard.endsAt F.C s0).map List.eraseDups
+  ends h s0 :=
+    if (F.nestOnly s0).isSome && h.role != .nest then none
+    else (h.guard.endsAt F.C s0).map List.eraseDups
   ok {h s0 E} hE v hv T f a := by
+    split at hE
+    · contradiction
     cases he : h.guard.endsAt F.C s0 with
     | none => simp [he] at hE
     | some E0 =>
@@ -364,6 +368,26 @@ def Skel.firstClose {F : Format} : Skel F Hole → Option F.K
   | .fin (.close s _ _ _) => some (F.key s)
   | .fin (.toks _) => none
 
+/-- Whether the token each hole's value ends up in has no constant content. -/
+def Skel.firstCloseBare {F : Format} : Skel F Hole → Option Bool
+  | .ret => none
+  | .toks _ k => Skel.firstCloseBare k
+  | .close _ _ pr po _ => some (pr.isEmpty && po.isEmpty)
+  | .take _ _ => none
+  | .rep _ b0 _ _ kE _ => Skel.firstCloseBare b0 <|> Skel.firstCloseBare kE
+  | .fin (.close _ _ pr po) => some (pr.isEmpty && po.isEmpty)
+  | .fin (.toks _) => none
+
+/-- The holes whose token has constant content besides the value. -/
+def Skel.notBare {F : Format} : Skel F Hole → List Hole
+  | .ret => []
+  | .toks _ k => Skel.notBare k
+  | .close _ _ _ _ k => Skel.notBare k
+  | .take h k => (if Skel.firstCloseBare k = some false then [h] else []) ++ Skel.notBare k
+  | .rep _ b0 _ bL kE kN =>
+    Skel.notBare b0 ++ Skel.notBare bL ++ Skel.notBare kE ++ Skel.notBare kN
+  | .fin _ => []
+
 def Skel.holeKeys {F : Format} : Skel F Hole → List (Hole × F.K)
   | .ret => []
   | .toks _ k => Skel.holeKeys k
@@ -376,7 +400,10 @@ def Skel.holeKeys {F : Format} : Skel F Hole → List (Hole × F.K)
 def describe : AErr s.fmt Hole → String
   | .lex e => s!"the constant text cannot be lexed: {s.fmt.errText e}"
   | .holeContext h msg => s!"hole {h.idx}: {msg}"
-  | .notSafe h _ => s!"hole {h.idx}: the guard is not proved safe here"
+  | .notSafe h s0 =>
+    match s.fmt.nestOnly s0, h.role with
+    | some why, .plain | some why, .opaque _ => s!"hole {h.idx}: {why}"
+    | _, _ => s!"hole {h.idx}: the guard is not proved safe here"
   | .afterHole msg => s!"after a hole: {msg}"
   | .rep msg => s!"repetition: {msg}"
   | .finish msg => s!"at the end: {msg}"
@@ -532,6 +559,10 @@ def problem (A : Analysis s.fmt Hole) (inner : SiteSpec → Outcome) : Option Pr
     | some (lang, true), .opaque _ => some (Problem.notProved
         s!"hole {h.idx}: the content of this token is {lang} code; it may not stay opaque")
     | _, _ => none
+  let whole := (Skel.notBare A.skel).findSome? fun h =>
+    if h.role = .nest then some (Problem.notProved
+      s!"hole {h.idx}: a nested site must be all of its token's content; put the constant text of the token into the nested site")
+    else none
   let nested := s.nests.findSome? fun n =>
     match (s.guards[n.hole]?).bind Guard.codec? with
     | none => some (Problem.notProved
@@ -542,7 +573,7 @@ def problem (A : Analysis s.fmt Hole) (inner : SiteSpec → Outcome) : Option Pr
       | .counterexample d => some (.innerCx n.hole d)
       | .notProved r => some (.notProved s!"inner site of hole {n.hole}: {r}")
       | .noContract r => some (.noContract s!"inner site of hole {n.hole}: {r}")
-  roles <|> nested
+  roles <|> whole <|> nested
 
 end SiteSpec
 

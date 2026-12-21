@@ -34,8 +34,10 @@ unquoted values; `<!-->`, `<!--->`, `--!>`; CDATA; the elements `plaintext`,
 Text and quoted attribute values, except where the value is code or picks what a URL
 does: event handlers (`on*`), `style`, `srcdoc`, `srcset`, `<meta content>`, and URL
 attributes (`href`, `src`, ...) until the constant text of the value has a `:`, `/`,
-`?` or `#` (else the value could start with `javascript:`). Not in unquoted values,
-raw text, comments, or inside a tag.
+`?` or `#` (else the value could start with `javascript:`). A value that is all of a
+URL attribute's value is allowed as a nested site of the URL block
+(`Part.nest Blocks.Url.ref.format [...] htmlEscape`, `Desc.nestOnly`): the URL block
+then checks the URL. Not in unquoted values, raw text, comments, or inside a tag.
 
 ## Compared with
 
@@ -247,7 +249,7 @@ def attrStep (n : Node) (c : Char) : Node :=
 
 def Cls.why : Cls → String
   | .plain => ""
-  | .url => "a URL attribute before its scheme is fixed (the value could start with javascript:; put constant text with ':', '/', '?' or '#' before the hole)"
+  | .url => "a URL attribute before its scheme is fixed (the value could start with javascript:; put constant text with ':', '/', '?' or '#' before the hole, or model the whole URL with Part.nest Blocks.Url.ref.format)"
   | .js => "an event handler attribute (its value is JavaScript)"
   | .css => "the style attribute (its value is CSS)"
   | .doc => "the srcdoc attribute (its value is an HTML document)"
@@ -263,10 +265,19 @@ def Q.char : Q → Char
   | .dq => '"'
   | .sq => '\''
 
+/-- How much of a URL attribute's value the constant text has fixed: nothing yet, some
+text but not the scheme, the scheme (a `:`, `/`, `?` or `#`). Other attributes are
+always `fixed`. -/
+inductive Ph where
+  | empty
+  | open
+  | fixed
+  deriving DecidableEq, Repr, Hashable
+
 /-- Where a character reference returns to. -/
 inductive Ctx where
   | text
-  | val (t : Tag) (c : Cls) (q : Q) (fixed : Bool)
+  | val (t : Tag) (c : Cls) (q : Q) (ph : Ph)
   deriving DecidableEq, Repr, Hashable
 
 inductive CSub where
@@ -285,7 +296,7 @@ inductive St where
   | attrName (t : Tag) (n : Node)
   | afterAttrName (t : Tag) (c : Cls)
   | beforeAttrValue (t : Tag) (c : Cls)
-  | val (t : Tag) (c : Cls) (q : Q) (fixed : Bool)
+  | val (t : Tag) (c : Cls) (q : Q) (ph : Ph)
   | unq (t : Tag) (c : Cls)
   | afterAttrQuoted (t : Tag)
   | selfClosing (t : Tag)
@@ -305,9 +316,12 @@ def afterTag : Tag → St
 
 def nodes (ws : List (List Char)) : List Node := ws.map .pre ++ [.other]
 
-def vals : List (Tag × Cls × Q × Bool) :=
+def vals : List (Tag × Cls × Q × Ph) :=
   tags.flatMap fun t => clss.flatMap fun c => [Q.dq, Q.sq].flatMap fun q =>
-    (if c = .url then [false, true] else [false]).map fun f => (t, c, q, f)
+    (if c = .url then [Ph.empty, .open, .fixed] else [.fixed]).map fun ph => (t, c, q, ph)
+
+/-- The phase at the start of a quoted value. -/
+def Cls.ph0 (c : Cls) : Ph := if c = .url then .empty else .fixed
 
 def all : List St :=
   [.data, .ref .text, .skip .tagOpen, .skip .data, .tagOpen, .endTagOpen, .endTagName] ++
@@ -316,7 +330,7 @@ def all : List St :=
     [.beforeAttrName t, .afterAttrQuoted t, .selfClosing t, .skip (.afterAttrQuoted t)] ++
     (nodes attrPrefixes).map (.attrName t) ++
     clss.flatMap fun c => [.afterAttrName t c, .beforeAttrValue t c, .unq t c]) ++
-  vals.flatMap (fun (t, c, q, f) => [.val t c q f, .ref (.val t c q f)]) ++
+  vals.flatMap (fun (t, c, q, ph) => [.val t c q ph, .ref (.val t c q ph)]) ++
   [.markup, .commentOpen] ++ [CSub.start, .startDash, .body, .dash, .dashDash].map .comment ++
   [.doctype] ++
   (List.range rawTextTags.length).flatMap fun i =>
@@ -338,7 +352,7 @@ def state : St → SState St
   | .ref c =>
     let back : St := match c with
       | .text => .data
-      | .val t cl q f => .val t cl q f
+      | .val t cl q ph => .val t cl q (if ph = .empty then .open else ph)
     { name := "in a character reference", kind := some (if c = .text then "text" else "attrValue")
       rules := badRule ++ [(alnum ++ ['#'], .go [] (.buffer 9) (.ref c)), ([';'], .go [] (.flush 0) back)]
       dflt := .fail "a character reference the model does not cover"
@@ -395,21 +409,29 @@ def state : St → SState St
       atEnd := .fail "unterminated tag", hole := false }
   | .beforeAttrValue t c =>
     { name := "after ="
-      rules := badRule ++ [(spaces, .drop (.beforeAttrValue t c)), (['"'], .drop (.val t c .dq false)),
-          (['\''], .drop (.val t c .sq false)), (notUnquoted, .fail "unexpected character after =")]
+      rules := badRule ++ [(spaces, .drop (.beforeAttrValue t c)), (['"'], .drop (.val t c .dq c.ph0)),
+          (['\''], .drop (.val t c .sq c.ph0)), (notUnquoted, .fail "unexpected character after =")]
       dflt := .keep (.unq t c)
       atEnd := .fail "unterminated tag", hole := false }
-  | .val t c q f =>
-    let ok := c = .plain || (c = .url && f)
-    { name := if ok then "in a quoted attribute value"
+  | .val t c q ph =>
+    let ok := c = .plain || c = .url
+    let next := if c = .url && ph = .empty then Ph.open else ph
+    { name := if c = .url && ph = .empty then "at the start of a URL attribute value"
+        else if c = .plain || (c = .url && ph = .fixed) then "in a quoted attribute value"
         else s!"in a quoted attribute value of {c.why}"
       kind := some "attrValue"
       rules := badRule ++ [([q.char], .close (.skip (.afterAttrQuoted t))),
-          (['&'], .drop (.ref (.val t c q f)))] ++
-        (if c = .url && !f then [([':', '/', '?', '#'], .keep (.val t c q true))] else [])
-      dflt := .keep (.val t c q f)
+          (['&'], .drop (.ref (.val t c q ph)))] ++
+        (if c = .url && ph != .fixed then [([':', '/', '?', '#'], .keep (.val t c q .fixed))] else [])
+      dflt := .keep (.val t c q next)
       atEnd := .fail "unterminated attribute value"
-      hole := ok }
+      hole := ok
+      -- A value may pass through the phases before the scheme is fixed (as the text of
+      -- a nested site), but only a nested site may start in them.
+      nestOnly := if c = .url && ph = .empty then some
+          "a value that is all of a URL attribute could start with javascript:; model the URL as a nested site (Part.nest Blocks.Url.ref.format [...] guard), or put constant text with ':', '/', '?' or '#' before the hole"
+        else if c = .url && ph = .open then some c.why
+        else none }
   | .unq t c =>
     { name := "in an unquoted attribute value (put the value in quotes)", kind := some "attrValue"
       rules := badRule ++ [(spaces ++ ['>'], .close (.beforeAttrName t)),

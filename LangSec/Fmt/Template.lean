@@ -67,6 +67,8 @@ structure Format where
   /-- Token kinds that are code of the language itself (identifiers and keywords of SQL):
   a value may not be part of one, whatever its guard lets through. -/
   code : K → Bool := fun _ => false
+  /-- Sub-modes where a value must be the text of a nested site (`Part.nest`), and why. -/
+  nestOnly : C.S → Option String := fun _ => none
 
 /-- A format from a context whose token depends on the sub-mode only through its
 identity: the sub-modes are the token kinds, and the input may end where the context

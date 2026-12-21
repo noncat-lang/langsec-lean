@@ -59,6 +59,11 @@ check_module LangSec.Examples.JsonSpecs '{"profileRaw": "counterexample",
   "profileDumpsAscii": "proved",
   "tagsStringify": "proved", "orderRaw": "counterexample", "orderDigits": "counterexample",
   "orderInteger": "proved", "nestedWrongDepth": "not-proved"}'
+check_module LangSec.Examples.UrlSpecs '{"searchLink": "proved",
+  "userLinkHtmlOnly": "counterexample", "fileLinkQuote": "counterexample",
+  "userLinkComponent": "counterexample", "userLinkId": "proved", "imageLink": "proved",
+  "nextParamEncodeUri": "counterexample", "homepageRaw": "counterexample",
+  "apiRequest": "proved", "apiRequestJava": "proved", "scriptUrl": "no-contract"}'
 
 lake build CheckFixtures.Sorry >/dev/null 2>&1 || true
 out=$(lake exe check --json CheckFixtures.Sorry || true)

@@ -15,11 +15,13 @@ import LangSec.Fmt.Blocks.Sql
 import LangSec.Fmt.Blocks.Json
 import LangSec.Fmt.Blocks.Shell
 import LangSec.Fmt.Blocks.Html
+import LangSec.Fmt.Blocks.Url
 import LangSec.Fmt.Blocks.Encoders
 import LangSec.DiffTest
 import LangSec.Examples.Specs
 import LangSec.Examples.ShellSpecs
 import LangSec.Examples.HtmlSpecs
 import LangSec.Examples.JsonSpecs
+import LangSec.Examples.UrlSpecs
 import LangSec.Examples.AdHoc
 import LangSec.Examples.Kernel

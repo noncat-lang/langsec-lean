@@ -52,9 +52,10 @@ inductive Codec where
   site of a nested token whose outer guard is not lossless. -/
   | after (k : Codec) (outer : Codec)
   /-- The table for the characters it lists; every other character outside ASCII as
-  the escape `uEscape c` (`json.dumps` with `ensure_ascii=True`), read back as itself
-  by a consumer that decodes such escapes (`Context.uesc`). -/
-  | uescape (t : Table)
+  the escape `e.text c` (`uEscape` for `json.dumps` with `ensure_ascii=True`,
+  `pctEscape` for URL encoders), read back as itself by a consumer that decodes such
+  escapes (`Context.uesc`). -/
+  | esc (e : Esc) (t : Table)
   deriving Repr, DecidableEq
 
 namespace Codec
@@ -66,17 +67,17 @@ def apply : Codec → Char → List Char
   | .table t, c => t.apply c
   | .comp i o, c => o.encode (i.apply c)
   | .after k o, c => (k.apply c).flatMap o.read
-  | .uescape t, c =>
+  | .esc e t, c =>
     match lookupEntry t.entries c with
     | some r => r
-    | none => if 0x80 ≤ c.toNat then uEscape c else [c]
+    | none => if 0x80 ≤ c.toNat then e.text c else [c]
 
 /-- What the lexer is meant to read back for `c`. -/
 def read : Codec → Char → List Char
   | .table t, c => [t.readAs c]
   | .comp i o, c => o.normalize (i.apply c)
   | .after k o, c => (k.read c).flatMap o.read
-  | .uescape t, c => [t.readAs c]
+  | .esc _ t, c => [t.readAs c]
 end
 
 /-- The characters that are not written and read back as themselves. -/
@@ -84,26 +85,39 @@ def keys : Codec → List Char
   | .table t => t.entries.map Prod.fst ++ t.subst.map Prod.fst
   | .comp i o => i.keys ++ o.entries.map Prod.fst ++ o.subst.map Prod.fst
   | .after k o => k.keys ++ o.keys
-  | .uescape t => t.entries.map Prod.fst ++ t.subst.map Prod.fst
+  | .esc _ t => t.entries.map Prod.fst ++ t.subst.map Prod.fst
 
 /-- Whether characters outside ASCII that are not keys may be written other than as
-themselves (an escape: `uescape`). -/
+themselves (an escape: `esc`). -/
 def hi : Codec → Bool
   | .table _ => false
   | .comp i _ => i.hi
   | .after k o => k.hi || hiRead o
-  | .uescape _ => true
+  | .esc .. => true
 where
   /-- Whether such characters may be read back other than as themselves. -/
   hiRead : Codec → Bool
     | .table _ => false
     | .comp i _ => i.hi
     | .after k o => hiRead k || hiRead o
-    | .uescape _ => false
+    | .esc .. => false
 
-def isUEsc : Codec → Bool
-  | .uescape _ => true
-  | _ => false
+/-- The escape with which a codec writes the characters outside ASCII that are not its
+keys, if it writes them all so: `esc`, also seen through an outer layer that reads the
+escape's characters and those characters back as themselves. -/
+def escOf : Codec → Option Esc
+  | .esc e _ => some e
+  | .after k o =>
+    match escOf k with
+    | some e => if e.alphabet.all (fun x => decide (x ∉ o.keys)) && !hi.hiRead o then some e else none
+    | none => none
+  | _ => none
+
+/-- The codec of `json.dumps` with `ensure_ascii=True`: `\\uXXXX` outside ASCII. -/
+abbrev uescape (t : Table) : Codec := .esc .u t
+
+/-- The codec of a URL encoder: `%XX` for each UTF-8 byte outside ASCII. -/
+abbrev pescape (t : Table) : Codec := .esc .pct t
 
 def encode (k : Codec) (v : List Char) : List Char := v.flatMap k.apply
 def decodeAs (k : Codec) (v : List Char) : List Char := v.flatMap k.read
@@ -164,9 +178,9 @@ theorem uniform' : ∀ (k : Codec) {c : Char}, c ∉ k.keys →
           exact .inl hp.2
         · exact .inr hp
       simp [read, ik.2 hp1, io.2 hp2]
-  | .uescape t, c, h => by
+  | .esc e t, c, h => by
     simp only [keys, List.mem_append, not_or] at h
-    have hr : read (.uescape t) c = [c] := by simp [read, Table.readAs_of_not_mem h.2]
+    have hr : read (.esc e t) c = [c] := by simp [read, Table.readAs_of_not_mem h.2]
     refine ⟨fun hp => ⟨?_, hr⟩, fun _ => hr⟩
     have hasc : c.toNat < 0x80 := by
       rcases hp with hp | hp
@@ -179,11 +193,49 @@ theorem uniform (k : Codec) {c : Char} (h : c ∉ k.keys) (hp : k.hi = false ∨
     k.apply c = [c] ∧ k.read c = [c] :=
   (uniform' k h).1 hp
 
-/-- `uescape` writes a character outside ASCII that is not a key as its escape. -/
-theorem uescape_apply {t : Table} {c : Char} (h : c ∉ (Codec.uescape t).keys)
-    (hc : 0x80 ≤ c.toNat) : (Codec.uescape t).apply c = uEscape c ∧ (Codec.uescape t).read c = [c] := by
+/-- `esc` writes a character outside ASCII that is not a key as its escape. -/
+theorem esc_apply {e : Esc} {t : Table} {c : Char} (h : c ∉ (Codec.esc e t).keys)
+    (hc : 0x80 ≤ c.toNat) : (Codec.esc e t).apply c = e.text c ∧ (Codec.esc e t).read c = [c] := by
   simp only [keys, List.mem_append, not_or] at h
   simp [apply, read, lookupEntry_eq_none h.1, hc, Table.readAs_of_not_mem h.2]
+
+theorem flatMap_of_singleton {f : Char → List Char} :
+    ∀ {l : List Char}, (∀ x ∈ l, f x = [x]) → l.flatMap f = l
+  | [], _ => rfl
+  | x :: l, h => by
+    rw [List.flatMap_cons, h x (List.mem_cons_self ..),
+      flatMap_of_singleton fun y hy => h y (List.mem_cons_of_mem _ hy)]
+    rfl
+
+/-- A codec with an escape writes a character outside ASCII that is not a key as the
+escape, and reads it back as itself. -/
+theorem escOf_spec : ∀ {k : Codec} {e : Esc}, k.escOf = some e → ∀ {c : Char}, c ∉ k.keys →
+    0x80 ≤ c.toNat → k.apply c = e.text c ∧ k.read c = [c]
+  | .esc e' t, e, h, c, hk, hc => by
+    simp only [escOf, Option.some.injEq] at h
+    subst h
+    exact esc_apply hk hc
+  | .after k o, e, h, c, hk, hc => by
+    simp only [escOf] at h
+    split at h
+    · rename_i e' he
+      split at h
+      · rename_i hcond
+        simp only [Option.some.injEq] at h
+        subst h
+        simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hcond
+        simp only [keys, List.mem_append, not_or] at hk
+        obtain ⟨happ, hread⟩ := escOf_spec he hk.1 hc
+        have ho : ∀ x, x ∉ o.keys → o.read x = [x] := fun x hx => (uniform' o hx).2 (.inl hcond.2)
+        refine ⟨?_, ?_⟩
+        · simp only [apply, happ]
+          exact flatMap_of_singleton fun x hx => ho x (hcond.1 x (e'.text_mem c x hx))
+        · simp only [read, hread, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+          exact ho c hk.2
+      · contradiction
+    · contradiction
+  | .table _, _, h, _, _, _ => by simp [escOf] at h
+  | .comp _ _, _, h, _, _, _ => by simp [escOf] at h
 
 theorem read_of_lossless {k : Codec} (h : k.lossless = true) (c : Char) : k.read c = [c] := by
   simp only [lossless, Bool.and_eq_true, Bool.not_eq_true'] at h
@@ -324,7 +376,7 @@ def freshOk (k : Codec) (P : List (Regex × C.S)) (r : Regex) (s : C.S) : Bool :
     match freshN cs with
     | none => false
     | some y => decide (r.deriv y = .empty) ||
-        (k.isUEsc && match C.uesc s with
+        (match k.escOf.bind (C.uesc · s) with
           | some s' => decide ((r.deriv y, s') ∈ P)
           | none => false)
   else C.plainOk P r s (fresh cs)
@@ -364,25 +416,29 @@ def succs (k : Codec) (x : Regex × C.S) : List (Regex × C.S) :=
   let viaFresh :=
     if k.hi then
       plain (freshA (C.cands k r s)) ++
-      match freshN (C.cands k r s), C.uesc s with
+      match freshN (C.cands k r s), k.escOf.bind (C.uesc · s) with
       | some y, some s' => if r.deriv y != .empty then [(r.deriv y, s')] else []
       | _, _ => []
     else plain (fresh (C.cands k r s))
   viaCands ++ viaFresh
 
-/-- Breadth-first search for the reachable pairs, with a bound on their number. -/
-def explore (k : Codec) : Nat → List (Regex × C.S) → List (Regex × C.S) → List (Regex × C.S)
-  | 0, _, seen => seen
-  | _ + 1, [], seen => seen
-  | n + 1, x :: todo, seen =>
-    if x ∈ seen then explore k n todo seen
-    else explore k n (todo ++ C.succs k x) (seen ++ [x])
+/-- Breadth-first search for the reachable pairs, with a bound on the steps and one on
+the successors it looks at (each is compared with the pairs seen so far). -/
+def explore (k : Codec) : Nat → Nat → List (Regex × C.S) → List (Regex × C.S) → List (Regex × C.S)
+  | 0, _, _, seen => seen
+  | _ + 1, _, [], seen => seen
+  | n + 1, b, x :: todo, seen =>
+    if x ∈ seen then explore k n b todo seen
+    else
+      let next := C.succs k x
+      if b < next.length then seen ++ [x]
+      else explore k n (b - next.length) (todo ++ next.filter (· ∉ seen)) (seen ++ [x])
 
 /-- Whether branch `b` is safe in sub-mode `s0`, and if so the sub-modes where it ends. -/
 def branchCheck (b : Branch) (s0 : C.S) : Option (List C.S) :=
   match C.subRun s0 b.pre with
   | some (s1, []) =>
-    let P := C.explore b.codec 4000 [(b.cond, s1)] []
+    let P := C.explore b.codec 4000 20000 [(b.cond, s1)] []
     if (b.cond, s1) ∈ P ∧ C.closedSet b.codec b.post P = true then some (C.endsOf b.post P)
     else none
   | _ => none
@@ -473,18 +529,18 @@ theorem explore_sound {k : Codec} {post : List Char} {P : List (Regex × C.S)}
               have hyn := (freshN_spec hy).1
               simp only [cands, List.mem_append, not_or] at hyn
               have hdu : r.deriv c = r.deriv y := Regex.deriv_uniform r hm hyn.1.1
-              simp only [← hdu, hne, decide_false, Bool.false_or, Bool.and_eq_true] at hN
-              obtain ⟨hu, hP'⟩ := hN
-              split at hP'
+              simp only [← hdu, hne, decide_false, Bool.false_or] at hN
+              split at hN
               · rename_i s' hus
-                simp only [decide_eq_true_eq] at hP'
-                cases k with
-                | uescape t =>
-                  obtain ⟨happ, hread⟩ := Codec.uescape_apply hk (by omega)
-                  refine ⟨s', ?_, hP'⟩
+                simp only [decide_eq_true_eq] at hN
+                cases hes : k.escOf with
+                | none => simp [hes] at hus
+                | some e =>
+                  simp only [hes, Option.bind_some] at hus
+                  obtain ⟨happ, hread⟩ := Codec.escOf_spec hes hk (by omega)
+                  refine ⟨s', ?_, hN⟩
                   rw [happ, hread, Context.subRun_eq_runSub, C.uesc_ok hus c hc (by omega)]
                   rfl
-                | _ => simp [Codec.isUEsc] at hu
               · contradiction
     obtain ⟨s', hsub, hmem'⟩ := step
     obtain ⟨e, he, hrun⟩ := ih (r.deriv c) s' hmem' hrest hacc'

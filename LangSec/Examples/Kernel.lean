@@ -2,6 +2,7 @@ import LangSec.Examples.Specs
 import LangSec.Examples.ShellSpecs
 import LangSec.Examples.HtmlSpecs
 import LangSec.Examples.JsonSpecs
+import LangSec.Examples.UrlSpecs
 import LangSec.Examples.AdHoc
 
 /-!
@@ -48,6 +49,14 @@ theorem profileDumps_sound : profileDumps.Sound :=
 
 /-- JSON: `json.dumps` with the default `ensure_ascii=True` (`\u` escapes). -/
 theorem profileDumpsAscii_sound : profileDumpsAscii.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- URL: `quote(name, safe='')` in a query value of a request URL. -/
+theorem apiRequest_sound : apiRequest.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- HTML and URL: `quote_plus` in a query value, `html.escape` around the URL. -/
+theorem searchLink_sound : searchLink.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
 
 /-- Ad hoc: `ls -b | wc -l`. -/

@@ -15,6 +15,9 @@ checks each against the real consumer or encoder:
   java.split[S]     text.split(S) in Java
   json              json.loads(text) (the tokens of the value, keys in order) and
                     JSON.parse(text) in Node (scripts/BlockJson.js: accepted, same value)
+  url               urllib.parse (the scheme, host, path segments, query parameters with
+                    unquote_plus, fragment) and Node's WHATWG URL (scripts/BlockUrl.js:
+                    the scheme and the host, resolved against a base URL)
   py.csvfield       csv.writer(...).writerow([v, v]) (QUOTE_MINIMAL)
   py.csvonlyfield   csv.writer(...).writerow([v])
   py.shlex          shlex.quote(v)
@@ -22,6 +25,11 @@ checks each against the real consumer or encoder:
   py.json.dumps     json.dumps(v, ensure_ascii=False)
   py.json.dumps.ascii  json.dumps(v) (the default ensure_ascii=True)
   js.stringify      JSON.stringify(v) in Node
+  js.encodeURIComponent, js.encodeURI   in Node
+  py.quote          urllib.parse.quote(v)
+  py.quote.nosafe   urllib.parse.quote(v, safe='')
+  py.quote_plus     urllib.parse.quote_plus(v)
+  java.URLEncoder   URLEncoder.encode(v, UTF_8) (scripts/BlockUrlEncode.java)
 
   py.notin[S]       S not in v (a validator)
   py.notin+[S]      v and S not in v
@@ -36,6 +44,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -106,6 +115,74 @@ def node(requests):
     return [json.loads(l) for l in r.stdout.decode().split("\n") if l]
 
 
+SCRIPT_SCHEMES = ("javascript", "vbscript", "data")
+SPECIAL_SCHEMES = ("http", "https", "ws", "wss", "ftp", "file")
+
+
+def url_tokens(text):
+    """The URL block's tokens for a text it accepts, from urllib.parse."""
+    out = []
+    sp = urllib.parse.urlsplit(text)
+    rest = text
+    if sp.scheme:
+        i = text.index(":")
+        out.append(["scheme", sp.scheme])
+        rest = text[i + 1:]
+        if sp.scheme in SCRIPT_SCHEMES:
+            kind = "data" if sp.scheme == "data" else "script"
+            return out + [[kind, urllib.parse.unquote(rest, errors="strict")]]
+    frag = None
+    if "#" in rest:
+        rest, frag = rest.split("#", 1)
+    query = None
+    if "?" in rest:
+        rest, query = rest.split("?", 1)
+    if rest.startswith("//"):
+        host, slash, path = rest[2:].partition("/")
+        # The block reads the first `/` as the start of a path (an empty first
+        # segment) and the second as the start of a host, except after a special
+        # scheme, which must be followed by `//`.
+        if sp.scheme not in SPECIAL_SCHEMES:
+            out.append(["segment", ""])
+        out.append(["host", host])
+        segs = path.split("/") if slash else []
+    else:
+        segs = rest.split("/")
+    for seg in segs:
+        kind = "dotSegment" if seg in (".", "..") else "segment"
+        out.append([kind, urllib.parse.unquote(seg, errors="strict")])
+    if query is not None:
+        for part in query.split("&"):
+            name, eq, value = part.partition("=")
+            out.append(["name", urllib.parse.unquote_plus(name, errors="strict")])
+            if eq:
+                out.append(["value", urllib.parse.unquote_plus(value, errors="strict")])
+    if frag is not None:
+        out.append(["fragment", urllib.parse.unquote(frag, errors="strict")])
+    return out
+
+
+def url_expect_lower(expect):
+    """The block's tokens with the scheme in lowercase (urlsplit lowercases it)."""
+    return [[k, t.lower()] if k == "scheme" else [k, t] for k, t in expect]
+
+
+def node_url(requests):
+    r = subprocess.run(["node", os.path.join(HERE, "BlockUrl.js")],
+                       input="".join(json.dumps(q) + "\n" for q in requests).encode(),
+                       capture_output=True, check=True)
+    return [json.loads(l) for l in r.stdout.decode().split("\n") if l]
+
+
+def java_url_encode(values):
+    d = tempfile.mkdtemp()
+    subprocess.run(["javac", "-d", d, os.path.join(HERE, "BlockUrlEncode.java")], check=True)
+    data = "".join(v.encode("utf-8").hex() + "\n" for v in values)
+    r = subprocess.run(["java", "-cp", d, "BlockUrlEncode"], input=data.encode(),
+                       capture_output=True, check=True)
+    return [bytes.fromhex(l).decode("utf-8") for l in r.stdout.decode().split("\n")[:-1]]
+
+
 def wc_l(text):
     r = subprocess.run(["wc", "-l"], input=text.encode(), capture_output=True, check=True)
     return int(r.stdout.split()[0])
@@ -150,6 +227,8 @@ def main():
     rejected = {}
     java_cases = []
     node_cases = []
+    url_cases = []
+    java_enc_cases = []
 
     def fail(c, got):
         nonlocal failures
@@ -206,6 +285,14 @@ def main():
                 if real != with_numbers(e):
                     fail(c, real)
                 node_cases.append(c)
+            elif b == "url":
+                try:
+                    real = url_tokens(t)
+                except (ValueError, UnicodeDecodeError) as x:
+                    real = f"error: {x}"
+                if real != url_expect_lower(e):
+                    fail(c, real)
+                url_cases.append(c)
             else:
                 fail(c, "unknown block")
         elif "validator" in c:
@@ -244,6 +331,19 @@ def main():
                     fail(c, json.dumps(v))
             elif k == "js.stringify":
                 node_cases.append(c)
+            elif k in ("js.encodeURIComponent", "js.encodeURI"):
+                url_cases.append(c)
+            elif k == "py.quote":
+                if urllib.parse.quote(v) != e:
+                    fail(c, urllib.parse.quote(v))
+            elif k == "py.quote.nosafe":
+                if urllib.parse.quote(v, safe="") != e:
+                    fail(c, urllib.parse.quote(v, safe=""))
+            elif k == "py.quote_plus":
+                if urllib.parse.quote_plus(v) != e:
+                    fail(c, urllib.parse.quote_plus(v))
+            elif k == "java.URLEncoder":
+                java_enc_cases.append(c)
             elif k == "coreutils.ls-b":
                 if "/" in v or v in ("", ".", "..") or any(ord(ch) > 127 for ch in v):
                     counted[k] -= 1
@@ -279,6 +379,44 @@ def main():
             elif a["s"] != c["expect"]:
                 fail(c, a["s"])
 
+    node_rejects = 0
+    if url_cases:
+        reqs = []
+        for c in url_cases:
+            if "block" in c:
+                reqs.append({"url": c["text"]})
+            else:
+                reqs.append({c["encoder"][len("js."):]: c["value"]})
+        for c, a in zip(url_cases, node_url(reqs)):
+            if "block" in c:
+                if not a["ok"]:
+                    # The WHATWG parser rejects some texts the block reads (an empty
+                    # or invalid host, a bad port): the link does nothing then.
+                    node_rejects += 1
+                    continue
+                e = c["expect"]
+                schemes = [t for k, t in e if k == "scheme"]
+                hosts = [t for k, t in e if k == "host"]
+                want = (schemes[0].lower() + ":") if schemes else "https:"
+                if a["protocol"] != want:
+                    fail(c, a)
+                elif hosts and want in ("http:", "https:", "ws:", "wss:", "ftp:") \
+                        and all(ch.isascii() and (ch.isalnum() or ch in ".-") for ch in hosts[0]) \
+                        and not hosts[0].replace(".", "").isdigit() \
+                        and a["host"] != hosts[0].lower():
+                    fail(c, a)
+                elif not schemes and not hosts and a["host"] != "base.example":
+                    fail(c, a)
+            elif a["s"] != c["expect"]:
+                fail(c, a["s"])
+
+    if java_enc_cases:
+        for c, real in zip(java_enc_cases, java_url_encode([c["value"] for c in java_enc_cases])):
+            if real != c["expect"]:
+                fail(c, real)
+
+    if node_rejects:
+        print(f"url: {node_rejects} texts the block reads and the WHATWG URL parser rejects")
     for k in sorted(counted):
         print(f"{k}: {counted[k]} cases, {rejected.get(k, 0)} rejected by the model")
     if failures:

@@ -86,12 +86,13 @@ structure Context (L : Lexer) where
   specials : S → List Char
   plain : ∀ {s c}, holeCtx s = true → valid c = true → c ∉ specials s →
     sub s c = some (after s, [c])
-  /-- Sub-modes in which the lexer reads the escape `uEscape c` back as `c`, for every
+  /-- Sub-modes in which the lexer reads the escape `e.text c` back as `c`, for every
   character `c` outside ASCII, and the sub-mode after the escape. For encoders that
-  write such characters as escapes (`json.dumps` with `ensure_ascii=True`). -/
-  uesc : S → Option S := fun _ => none
-  uesc_ok : ∀ {s s'}, uesc s = some s' → ∀ c, valid c = true → 0x80 ≤ c.toNat →
-    runSub sub s (uEscape c) = some (s', [c]) := by intro _ _ h; simp at h
+  write such characters as escapes (`json.dumps` with `ensure_ascii=True`, URL
+  encoders). -/
+  uesc : Esc → S → Option S := fun _ _ => none
+  uesc_ok : ∀ {e s s'}, uesc e s = some s' → ∀ c, valid c = true → 0x80 ≤ c.toNat →
+    runSub sub s (e.text c) = some (s', [c]) := by intro _ _ _ h; simp at h
 
 namespace Context
 
