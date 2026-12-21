@@ -4,36 +4,32 @@ A Lean 4 package for proving that software is free of injection
 vulnerabilities. Lean is used only as the proof language; the software being
 checked can be written in any language. See [`docs/design.md`](docs/design.md).
 
-Status:
+The statement LangSec proves for a site: for every value the program's guards let
+through, the consumer of the text (a database, a shell, a browser, or other code
+such as `split(",")` or `wc -l`) reads the same sequence of tokens as for harmless
+placeholders, and each value's token holds exactly that value, decoded. Nobody
+writes a grammar: the consumer is a composition of **building blocks** that mirror
+the target system or the string operations the code uses, each compared with the
+real system or runtime in CI.
 
-- done: the SQL lexer model for PostgreSQL and MySQL (`LangSec/Sql/Lexer.lean`),
-  tested against cases from the database documentation (`LangSecTest/`);
-- done: replacement-table encoders (`LangSec/Encoder/Table.lean`) with a generic
-  proof that every table passing a decidable check is safe for string literals
-  (`Table.stringSafe`), and real-world tables with proofs and counterexamples
-  (`LangSec/Encoder/Examples.lean`, `LangSecTest/Encoder/Table.lean`);
-- done: validators for number contexts (`LangSec/Validator/Number.lean`): the
-  `NumSafe` property, a digits validator proved safe, and a proof that a number
-  context without a validator is unsafe;
-- done: query sites (`LangSec/Site.lean`): `analyze` works out the context of
-  every hole from the lexer model, and `analyze_sound` proves syntactic
-  confinement: the query lexes to the skeleton with each hole filled by its value.
-  `LangSec/Examples/Sites.lean` proves a two-hole query injection-free for all
-  values;
-- done: `lake exe check` (`LangSec/Check/Main.lean`) for site specifications
-  (`LangSec/Spec.lean`), with `verdict_sound` proving that a `proved` verdict
-  means syntactic confinement;
-- done: `lake exe difftest` (`LangSec/Check/DiffTest.lean`), which compares a
-  hole's real encoder or validator with its Lean model;
-- done: the agent skill `.claude/skills/verify-injection/` and demos in
-  Python, Java and TypeScript (`examples/`, see `examples/README.md`);
-- done: an integration test that uses LangSec as a dependency from another
-  Lake project (`tests/consumer/`);
-- done: a comparison of the lexer model with real PostgreSQL and MySQL servers
-  (`lake exe db-cases`, `scripts/test-databases.sh`, run in CI);
-- done: shell commands (`LangSec/Shell/`) and HTML (`LangSec/Html/`) as further
-  targets, on a generic core (`LangSec/Core/`), each compared in CI with real
-  implementations (dash and bash; html5lib).
+Status (design version 2, see `docs/design.md` §14):
+
+- the core (`LangSec/Fmt/`): templates with holes, `join` and terminated lists,
+  nested languages, opaque tokens; guards as replacement tables, regular
+  validators and guarded alternatives; `SiteSpec.verdict_sound` proves that a
+  `proved` verdict means the statement above;
+- building blocks (`LangSec/Fmt/Blocks*.lean`): PostgreSQL and MySQL, `sh -c`
+  command lines, HTML, coreutils lines and NUL records, Python `split`,
+  `splitlines` and `csv.reader`, Java `split`, with the encoders of the same
+  runtimes and libraries;
+- `lake exe check`, `lake exe difftest` (encoders, validators and consumers),
+  `lake exe axiom-audit`, and the case generators for the CI comparisons;
+- the agent skill `.claude/skills/verify-injection/`, demos in Python, Java and
+  TypeScript (`examples/`), and integration tests from other Lake projects
+  (`tests/consumer/`, `tests/git-consumer/`, a Spring Boot app);
+- the version 1 models of SQL, the shell and HTML are test oracles only
+  (`LangSecTest/Reference/`): `lake exe reference-compare` checks in CI that the
+  building blocks agree with them.
 
 ## Build
 
@@ -65,27 +61,58 @@ also checks the real thing: a fresh project that requires LangSec by git URL at 
 pushed commit (CI passes the commit under test), builds a SQL, a shell and an HTML
 site against it, and runs `lake exe check` and `lake exe difftest` there.
 
-## Checking a program's query sites
+## Checking a program's sites
 
-Describe each query-building site as a `LangSec.SiteSpec` in a Lean module, build
-it, and run the checker on it:
+Describe each site, a place where the program builds text from constant parts and
+values, as a `LangSec.Fmt.SiteSpec` in a Lean module, build it, and run the checker:
+
+```lean
+import LangSec
+open LangSec LangSec.Core LangSec.Fmt LangSec.Encoder
+
+/-- `find_user` in db.py: `"... name = '" + name.replace("'", "''") + "'"`. -/
+def findUser : Fmt.SiteSpec where
+  name := "find_user in db.py"
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM users WHERE name = '", .hole (.table (.ofStrings [('\'', "''")])), "'"]
+
+/-- `ls -b DIR | wc -l`: one escaped name per line. -/
+def countFiles : Fmt.SiteSpec where
+  name := "count files"
+  fmt := Blocks.Coreutils.lines.format
+  parts := [.terminated "\n" [.hole Blocks.Coreutils.lsB]]
+```
 
 ```sh
 lake build MyModel
 lake exe check MyModel          # or: lake exe check --json MyModel
 ```
 
-Each site is reported as `PROVED`, `COUNTEREXAMPLE` (with the value, the query
-and its tokens), `NOT PROVED` (with the reason) or `REJECTED` (its proofs use
-`sorry` or a non-standard axiom). The exit code is 0 only if every site is
-proved. See `LangSec/Examples/Specs.lean` for one example of each verdict:
+Each site is reported as `PROVED`, `COUNTEREXAMPLE` (with the value, the text, and
+the tokens the consumer sees and expects), `NOT PROVED` (with the reason, for
+example a hole in a code position or no contract for a consumer nobody can see),
+or `REJECTED` (its proofs use `sorry` or a non-standard axiom). The exit code is 0
+only if every site is proved. Examples of every verdict:
 
 ```sh
-lake exe check LangSec.Examples.Specs
+lake exe check LangSec.Examples.Specs LangSec.Examples.ShellSpecs LangSec.Examples.HtmlSpecs
+lake exe check LangSec.Examples.AdHoc   # ls | wc -l, vls, CSV with join/split, no contract
 ```
 
 The checker computes the verdict by running `SiteSpec.verdict` as compiled code;
 `SiteSpec.verdict_sound` is the theorem about that function.
+
+A template is a list of parts: constant text, `.hole guard`, `.join sep [...]`
+(with `nonEmpty := true` if the program never writes an empty list),
+`.terminated sep [...]`, `.nest fmt [...] guard` (a value that is text of another
+language) and `.opaque guard "reason"`. Guards: `.table t` (a replacement table;
+characters it replaces rather than escapes go in `subst`), `.regex r` (a
+validator), `.branches [...]` (an encoder that chooses the spelling by the value,
+such as CSV quoting or `shlex.quote`), `.raw`. A consumer that matches no
+building block is written as a `Fmt.Desc.Desc`, a small state machine; see
+`vlsReader` in `LangSec/Examples/AdHoc.lean`. The skill
+(`.claude/skills/verify-injection/SKILL.md`) has the catalogue of blocks and
+ready-made guards.
 
 ## Testing the model against the real code
 
@@ -101,51 +128,29 @@ lake exe difftest MyModel MyModel.mySite 0 -- python3 adapter.py
 The adapter is a small program in the target language that calls the real
 function. It reads `{"input": "..."}` lines on stdin and answers each with
 `{"output": "..."}` (an encoder) or `{"accept": true|false}` (a validator) on
-stdout. See `tests/difftest/` for adapters, and `LangSec/Check/DiffTest.lean`
-for the options (`--count`, `--seed`, `--max-mismatches`).
+stdout. A consumer written as a `Desc` is compared with the real reader the same
+way (`lake exe difftest --consumer Module Decl -- command`, answers
+`{"tokens": [[kind, content], ...]}`). See `tests/difftest/` for adapters, and
+`LangSec/Check/DiffTest.lean` for the options (`--count`, `--seed`,
+`--max-mismatches`).
 
-## Shell commands and HTML
+## Testing the building blocks against the real systems
 
-The same works for command lines run with `sh -c` and for HTML. Specifications
-have the types `LangSec.Shell.SiteSpec` and `LangSec.Html.SiteSpec`; the guard
-does not name the place of the hole, the analysis finds it:
+The proofs are about the building blocks, so CI compares each with what it models:
 
-```lean
-import LangSec
-open LangSec LangSec.Shell LangSec.Html
+- `scripts/test-blocks.sh`: the coreutils, Python and Java blocks against
+  Python, Java, `wc -l` and `ls` (`lake exe block-cases`);
+- `scripts/test-shells.sh`: the shell block against dash and bash;
+- `scripts/test-html.sh`: the HTML block against html5lib (`pip install html5lib`);
+- `scripts/test-databases.sh`: the SQL blocks against PostgreSQL and MySQL (below);
+- `lake exe reference-compare`: the SQL, shell and HTML blocks against the
+  version 1 models, on generated texts.
 
-def convert : Shell.SiteSpec where
-  name := "thumbnail in app.py"
-  pre := "convert "
-  holes := [(.encoder .none shlexQuote shlexQuote_none, " -resize 50% out.png")]
+## Testing the SQL blocks against real databases
 
-def greeting : Html.SiteSpec where
-  name := "greeting in views.py"
-  pre := "<p>Hello, "
-  holes := [(.table pyHtmlEscape, "!</p>")]
-```
-
-Guards: `.table t` (a replacement table, checked for the place the analysis
-found; a table may list characters it replaces rather than escapes in `subst`,
-as the OWASP Java Encoder's `Html.owaspForHtml`, `Html.owaspForHtmlContent` and
-`Html.owaspForHtmlAttribute` do for control characters), `.encoder s0 f proof`, `.charset allowed` (a validator for non-empty
-values of these characters), `.validator allowed f proof`, `.raw`. See
-`LangSec/Examples/ShellSpecs.lean` and `LangSec/Examples/HtmlSpecs.lean`, and
-the module docs of `LangSec/Shell/Lexer.lean` and `LangSec/Html/Lexer.lean` for
-what each model covers. In short: shell values go into argument words, never
-the command name; HTML values go into text and quoted attribute values, not
-into scripts, event handlers, `style`, or URL attributes whose scheme is not
-fixed before the hole.
-
-`scripts/test-shells.sh` compares the shell model with dash and bash, and
-`scripts/test-html.sh` compares the HTML model with html5lib (`pip install
-html5lib`).
-
-## Testing the lexer model against real databases
-
-The proofs are about the lexer model, so the model must match the database.
+The SQL blocks must match the database.
 `scripts/test-databases.sh` generates queries with `lake exe db-cases`, lets the
-model predict each result (a string literal's content, a number, or `1` after
+block predict each result (a string literal's content, a number, or `1` after
 a comment), and checks that PostgreSQL and MySQL return exactly that. CI runs it
 against PostgreSQL 17 and MySQL 8.4. Locally, for example:
 
@@ -156,7 +161,7 @@ pip install "psycopg[binary]" pymysql
 PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=pw MYSQL_PASSWORD=pw scripts/test-databases.sh
 ```
 
-The model may reject queries the database accepts (it fails closed); those are
+The block may reject queries the database accepts (it fails closed); those are
 counted, not compared.
 
 Lean version: see `lean-toolchain`. No dependencies beyond Lean itself: no

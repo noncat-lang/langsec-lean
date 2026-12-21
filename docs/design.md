@@ -1,7 +1,11 @@
 # LangSec: design
 
-Status: implemented for SQL, shell commands and HTML. The sections below were
-agreed for v1 (SQL); §3a describes the later targets.
+Status: version 2. Version 1 covered SQL, shell commands and HTML with one
+hand-written lexer model each. Version 2 extends the approach to **any output
+language**, including ad hoc formats that a developer never wrote a grammar for
+(`ls | wc -l`, a CSV-like line built with `+` and read back with `split`). The
+decisions below were agreed in a design review; §14 lists the implementation
+status and the known limits.
 
 ## 1. Goal
 
@@ -16,310 +20,517 @@ Two use cases:
 2. **Build new software with an agent**: the agent writes the code and its
    Lean model, and must get a proof before the code counts as safe.
 
-This is a new design. It takes the LangSec ideas, but it does not reuse any of
-the libraries mentioned in `HANDOFF-langsec-lib-security-property.md` and does
-not aim for compatibility with them.
+A *site* is a place where a program builds text from constant parts and values:
+a SQL query, a command line, an HTML page, a line of a log file, a record of a
+CSV file. The text is read by a *consumer*: a database, a shell, a browser, or
+other code of the same or another program (`line.split(",")`, `wc -l`). The
+consumer defines the output language, whether or not anyone wrote it down.
 
 ## 2. Security property
 
-- **Main property: syntactic confinement.** A query is built from a template
-  with holes. For *every* value placed in a hole, the token structure of the
-  result is the same, and the value ends up entirely inside exactly one data
-  token (for example, one string literal).
-- **Proof tool for single encoders: round trip.** For an encoder `encode` and
-  the lexer's literal decoding `decode`, `decode(encode(v)) = v` and the
-  encoded value never closes the literal. Confinement follows from this.
+### 2.1 The main statement (R): the parse tree does not depend on the values
 
-## 2a. What the proofs state, and what they do not
+For every value the guards let through, the consumer's **parse tree with
+decoded leaves** is the same as for harmless placeholder values, except that
+the leaf of each hole holds the value instead of the placeholder:
 
-### How the formalisation works
+```
+parse (render vals) = parse (render placeholders) [placeholders ↦ vals]
+```
 
-1. **A lexer model per output language**, as a state machine (`Core.Lexer`): a
-   mode, a step function per character, and an accumulator for the token being
-   built. It fails closed: what the model does not cover is an error, never a
-   guessed token.
-2. **Contexts** (`Core.Context`): the modes in which the lexer collects the
-   *content* of a token (inside `'...'` in SQL, a shell argument word, HTML text,
-   a quoted attribute value). There it acts as a sub-automaton that only appends
-   to the content and does not look at what was collected so far.
-3. **One value** (`Context.EncOk`): read in context `s0`, the encoded value
-   creates no token, leaves the lexer in its context, and appends exactly `v` to
-   the content:
+* *Parse tree*: the tree the consumer's parser builds, or the token sequence
+  for formats that have no syntax above the tokens (most ad hoc formats).
+* *Decoded leaves*: a leaf holds a token's content after the lexical decoding
+  the language defines: escapes, the choice of quotes, HTML character
+  references, the shell's quote removal. `'it''s'` and `E'it\'s'` are the same
+  leaf. This is how *lexical sugar* is resolved (§2.3).
+* *Token kinds* are what the real lexer hands to its parser: PostgreSQL's
+  scanner returns the same kind for `'...'`, `E'...'` and `$$...$$`; a CSV
+  field is a field with or without quotes; a shell word counts after quote
+  removal. For every building block (§4) this is established from the
+  implementation or its specification and tested in CI (§9).
+* *Placeholders*: harmless values, distinct from each other, that the guards
+  accept. The expected tree is therefore computed, never written by hand: an
+  agent cannot make the statement tautological.
 
-   ```
-   EncOk s0 enc v :=  ∀ T f acc,
-     run ⟨T, toMode s0 f acc⟩ (enc v) = ok ⟨T, toMode (after s0) f (v.reverse ++ acc)⟩
-   ```
+The statement is static and about **all** values, not a run-time check of one
+text.
 
-   For replacement tables the quantifier over infinitely many values reduces to
-   a finite check, proved once for every table (`encOkAs_of_tableCheckAt`): only
-   the characters that are special in the context and the characters the table
-   has an entry for need checking. Every other character is written as itself
-   and is not special, and since the context is `s0` again after each
-   character, the rest follows by induction over the value. A concrete table
-   therefore needs `decide`, not a proof of its own.
-4. **One site** (`Core.analyze`, `Core.analyze_sound`): the specification is a
-   template, constant text and holes with their guards. Lean runs the lexer over
-   the constant text and *computes* the context of each hole; the guard does not
-   say where it is. It then follows the constant text after the hole until the
-   token ends. The result is the skeleton: constant tokens, and hole tokens.
-5. **The main statement** (`Core.Spec.verdict_sound`; for SQL
-   `SiteSpec.verdict_sound`):
+### 2.2 Why the parse tree and not the AST
 
-   ```
-   s.verdict = .proved skel  →  AllAccepted s.holes vals  →
-     lexList L (render vals) = .ok (fill skel (normalizeAll s.holes vals))
-   ```
+What matters in the end is the AST the consumer works with. But the AST cannot
+be inferred reliably: from the producer's code not at all, from the consumer's
+code only up to an arbitrary cut (is `int(" 7")` the same as `"+7"`?), and for
+databases, shells and browsers there is no code to read it from.
 
-   `skel` depends on the template only. For *every* value the guards let
-   through, the token sequence is the same: every constant token is unchanged,
-   and each value lies entirely inside the one token meant for it. The content
-   of that token is exactly the value, or, for a lossy table (`subst`), the
-   value with the declared replacements made.
+It is not needed either: every deterministic parser builds its AST as a
+**function of the parse tree**. If the parse trees are equal for all values, the
+ASTs are equal too, for *every* AST the real system builds from them. Equality
+of the ASTs is the goal; equality of the parse trees is the sufficient condition
+that LangSec proves.
 
-### Compared with the definitions in the literature
+### 2.3 Sugar
 
-- Su and Wassermann (POPL 2006) define injection on the **parse tree**: the
-  input must form one complete subtree. That needs the grammar of the output
-  language.
-- Ray and Ligatti (2012) define it **lexically**: input may end up in value
-  tokens only, never in code tokens.
+* **Lexical sugar** (escapes, quote styles, entities) is resolved by decoding
+  the leaves. Therefore an encoder that writes `a` for one value and `"a,b"`
+  for another (CSV with minimal quoting, `shlex.quote`) can be proved: both are
+  one field with the value as content (§6.2).
+* **Syntactic sugar** is not resolved: PostgreSQL's `'a'` newline `'b'` (one
+  literal), `x IN (1)` against `x = 1`, optional end tags in HTML. When a value
+  can produce such a different tree with possibly the same AST, the verdict is
+  *not proved*, with the note "parse tree differs, AST possibly equal". The
+  method is incomplete there, never unsound.
 
-LangSec is close to the second and stricter: not only does no code token come
-from the input, the *whole* token sequence is fixed and each value stays in
-*its one* token. A value that splits a literal in two (`'a' 'b'`, which
-PostgreSQL concatenates) or only changes the content counts as a failure. The
-statement is static, about all values, not a run-time check of one query.
+### 2.4 The encoder statement (E)
 
-### Why no parser is needed, and where that stops working
+The second public statement is about one guard in one context, independent of
+any site: *this table (validator, encoder) is safe in context X of language L*.
+For every value, writing it in context X keeps the consumer inside the token,
+leaves the stack unchanged, and adds exactly the value (or its declared lossy
+replacement, §6.1) to the token's content:
 
-If the token sequence is fixed up to the content of the hole tokens, every
-parser that looks only at token kinds and the constant tokens builds the same
-tree for every value. The statement is therefore a sufficient condition for
-confinement in the parse tree, *without knowing the grammar*. That matters
-because many output languages have no parser at hand: a lexer is much smaller
-and more stable than a grammar, and it can be tested against the real system as
-a black box, by sending values through and observing them (`SELECT '<text>'`,
-`printargs`, html5lib; see §6), without that system's parser.
+```
+EncOkAs s0 enc v w :=  ∀ T f acc, ∃ e ∈ ends s0,
+  run ⟨T, toMode s0 f acc⟩ (enc v) = ok ⟨T, toMode e f (w.reverse ++ acc)⟩
+```
 
-The condition fails where a later stage interprets the *content* of a data
-token. These are the places where LangSec deliberately does not prove anything:
+This is what a paved-road library of escapers ships ("this escaper is safe for
+CSV fields"), the counterpart of `codec_ok` in `lib-security-property`
+(`HANDOFF-langsec-lib-security-property.md`). (R) for a site follows from (E)
+for its guards and the analysis of the template (§5).
 
-- HTML: attribute values that are code again by their attribute name (`onclick`,
-  `style`, `href`/`src` with an open scheme). The tree builder also looks at
-  content in places: whether text inside `<table>` is only whitespace decides
-  foster parenting. The statement is about tokens, not about the DOM.
-- Shell: whether a program runs its argument as code (`sh -c`, `eval`,
+### 2.5 What is not proved
+
+The statement is about the consumer's parse tree. It says nothing about what
+the consumer does with the content of a data leaf:
+
+* HTML: attribute values that are code again by their name (`onclick`,
+  `style`, `href`/`src` with an open scheme), unless the inner language is
+  declared and checked (§5.3); foster parenting in the tree builder.
+* Shell: whether a program runs an argument as code (`sh -c`, `eval`,
   `find -exec`) or reads it as an option (`-rf`).
-- SQL: `%` and `_` stay wildcards in `LIKE`; dynamic SQL (`EXECUTE`) evaluates
-  the content again.
+* SQL: `%` and `_` stay wildcards in `LIKE`; dynamic SQL evaluates content again.
+* Normalisations after parsing (`strip`, `lower`, `int`, §4.3).
 
-### Where the lexer models come from
+### 2.6 Compared with the literature
 
-There are no models of Java, Python or TypeScript. The lexer models describe the
-**output languages**, and were written by hand for this package from their
-specifications:
+* Su and Wassermann (POPL 2006) define injection on the parse tree: the input
+  must form one complete subtree. LangSec's statement is of this kind, with the
+  tree of the consumer and without needing its full grammar (§2.2).
+* Ray and Ligatti (2012) define it lexically: input may end up in value tokens
+  only. LangSec is stricter: the whole tree is fixed and each value stays in
+  *its one* leaf.
+* Hermerschmidt, Kugelmann and Rumpe (SPW 2015) require `parse(unparse(x)) = x`
+  for every AST `x`. (R) is this round trip for the AST the template and its
+  holes describe, with the parse tree in place of the AST (§2.2).
 
-| Model | File | Source |
+## 3. Scope
+
+* **Deterministic context-free output languages.** Everything a consumer reads
+  character by character with a stack (LL and LR languages) is covered.
+  Ambiguous grammars are rejected: two trees for one text are an injection
+  risk in themselves. Constructs beyond context-free languages are reported as
+  *not supported*: length prefixes (`5:hello`), here-documents, PostgreSQL's
+  `$tag$...$tag$`, parsers with backreferences. The version 1 models already
+  failed closed on the last three.
+* **Characters, not bytes.** Text is a sequence of Unicode scalar values.
+  Byte-level attacks, invalid UTF-8 and lone surrogates are out of scope and in
+  the trusted base (§10). Consumers that treat other characters as structure
+  (Python's `splitlines` splits at eleven different characters) are modelled as
+  such.
+* **Prompt injection** is out of scope (no formal language).
+
+## 4. The consumer model
+
+### 4.1 No grammar from the user
+
+Nobody has to specify the output language. The consumer's code *is* its
+definition, and an agent models it the way it already models encoders:
+
+* **Target systems** (PostgreSQL, MySQL, `sh -c`, HTML) are building blocks of
+  the library.
+* **Consumer code** is translated into a composition of **building blocks**
+  that mirror the string operations it uses: `lines`, `split(",")`,
+  `csv.reader`, `wc -l`, ...
+* A **hand-written parser** (a loop over characters, a regular expression) that
+  matches no building block is translated into the internal representation
+  (§8). If it is not deterministic context-free, the verdict is *not
+  supported*.
+
+The differential test (§9) compares every model with the real code.
+
+### 4.2 The catalogue of string operations
+
+Every string operation of a supported runtime gets a role, which decides where
+it ends up in the model:
+
+| Role | Examples | Becomes |
 |---|---|---|
-| SQL, PostgreSQL and MySQL dialects | `LangSec/Sql/Lexer.lean` | the lexical-structure chapters of the manuals |
-| Shell (`sh -c`) | `LangSec/Shell/Lexer.lean` | POSIX Shell Command Language, token recognition |
-| HTML | `LangSec/Html/Lexer.lean` | WHATWG HTML Standard, §13.2.5 "Tokenization" |
+| structural (consumer) | `split`, `rsplit`, `splitlines`, `partition`, `find`/`index` with slicing, reading lines, regex split and groups, `csv`, `json`, `shlex` | a building block of the consumer's automaton |
+| decoding (consumer) | `replace` that undoes an escape, `unquote`, `unescape` | part of the leaf decoding |
+| normalising (consumer) | `strip`, `lower`, `upper`, `int`, `float`, `removeprefix` | not modelled after the cut (§4.3), reported as information |
+| checking | `startswith`, `in`, `==`, `len`, `isdigit`, `re.fullmatch` | a validator (§6.3) |
+| producing (producer) | `+`, `format`, f-strings, `%`, `join`, `replace` as escaper, `*`, padding, `StringBuilder` | the template (§5) and its encoders (§6) |
 
-They are neither derived automatically nor built on a verified library, and
-they cover only what holes in data positions need. Being hand-written, they are
-in the trusted base (§6) and are compared with the real systems in CI.
+The semantics of an operation differ between runtimes (`"a,,".split(",")` is
+`["a", "", ""]` in Python and `["a"]` in Java, which drops trailing empty
+strings), so building blocks are named per runtime (`Py`, `Java`, `Js`,
+`Coreutils`) and compared with the real runtime in CI (§9). The catalogue
+starts with these four runtimes and grows by how often an operation occurs. An
+operation that is not in the catalogue gives the verdict *not supported*.
 
-The program side is not formalised at all: an agent reads the code and writes
-one specification per site (§5). A model of the programming language would not
-help much here; one would need its semantics, to know which string is built
-where, including data flow, loops and library calls.
+### 4.3 Where the consumer model ends
 
-### Compromises
+* The leaves include the **decoding**, the inverse of the producer's encoder
+  (`replace("%2C", ",")`, `unquote`).
+* They do not include **normalisations** (`strip`, `lower`, `int`). Those
+  happen after parsing and cannot change the structure. The report lists them
+  as information.
+* Exception: a normalisation *before* a structural operation
+  (`line.strip().split(",")`) is part of the automaton.
 
-1. **A model, not the real system.** The proof is about the Lean lexer model,
-   for the settings it assumes; that it matches the real system is tested, not
-   proved (§6).
-2. **Program to model.** The template and the encoders are translated by an
-   agent; data flow, loops and conditional building are not modelled. That a
-   table matches the real function is tested (difftest), not proved; for the
-   OWASP Java Encoder and Spring's `HtmlUtils` exhaustively over all code
-   points, which still assumes they work character by character.
-3. **Characters.** Values are Unicode scalar values: no lone surrogates, no
-   bytes or character sets (no multibyte attacks), and in HTML no NUL or CR.
-4. **Only some hole positions.** One hole per token, in data positions only.
-   Identifiers, `ORDER BY` columns and shell command names are not proved. The
-   method is sound but not complete: *not proved* does not mean vulnerable, and
-   a counterexample is one in the model, which can be harmless (a value that is
-   only changed, not injected).
-5. **Lossy encoders.** With `subst` the content equals the value with the
-   declared single-character replacements, not the value itself.
-6. **Assumed, not proved:** parameterised queries are safe in the driver.
-7. **Trust in Lean.** The proofs use the standard axioms only (`axiom-audit`).
-   `lake exe check` computes the verdict by *running* `verdict` as a program
-   (`Environment.evalConst`), not in the kernel, so it also trusts Lean's
-   interpreter and compiler. A kernel-checked statement for one site comes from a theorem
-   proved by `decide`, as `userLookup_safe` in `LangSec/Examples/Sites.lean`.
+### 4.4 Static inference: future work
 
-## 3. Scope of v1
+Schröder and Cito infer the input language of Python ad hoc parsers statically
+(Panini, OOPSLA 2025; ICSE-NIER 2022). Their axioms for string operations are
+the same kind of catalogue as §4.2. Panini infers only the *set of accepted
+inputs*, not which substring becomes which field, only regular languages, and
+only for Python. LangSec therefore lets the agent translate and tests the
+translation; static inference of the structure is future work.
 
-- **Target language: SQL first.** Later targets, in this order: shell argv,
-  then HTML (both done, see §3a). Prompt injection is out of scope (no formal
-  grammar).
-- **Token level.** SQL is modelled by a lexer, not a full grammar. For literal
-  contexts, confinement at the token level implies confinement at the syntax
-  level, because the parser only sees tokens.
-- **Contexts:** string literals and number literals. Identifier contexts (for
-  example, table names) are not covered.
-- **Dialects:** the SQL model is parameterised by dialect. v1 has two:
-  - standard SQL / PostgreSQL: `'...'`, a quote is escaped by doubling it;
-  - MySQL with default settings: backslash escapes in addition.
-- **Characters, not bytes.** SQL text is a sequence of Unicode characters.
-  Byte-level attacks (for example, the GBK multibyte bypass of `addslashes`)
-  are out of scope.
+## 5. Templates
 
-## 3a. Shell commands and HTML
+### 5.1 Constant text, holes, one hole per token
 
-Both reuse the SQL proof structure through a generic core (`LangSec/Core/`): a
-lexer, a *context* (the places where a value may go, with a lexer for the
-inside of such a place that does not see the content so far), replacement
-tables and charset validators checked by evaluation, the site analysis with its
-soundness theorem (`Core.analyze_sound`), and specifications with verdicts
-(`Core.Spec.verdict_sound`). A new target needs its lexer and a handful of
-lemmas about it, nothing else.
+A template is constant text with holes. The guard of a hole does not say where
+the hole is: the analysis runs the consumer's automaton over the constant text
+and computes the context of each hole. A hole must be inside a data token (a
+string literal, a field, an argument word, a text node), constant text may come
+before and after the value in that token, and the token must end before the
+next hole. Any other position is a finding.
 
-- **Shell (`LangSec/Shell/`)**: command lines for `sh -c`. The property is
-  about argv: the command splits into exactly the intended words, and a value is
-  part of exactly one argument word. Values may go between words, into an
-  unquoted word, or inside `'...'` or `"..."`, never into the command name. The
-  model fails closed on expansions (`$`, backticks), globbing, here-documents,
-  process substitution and shell keywords. Not covered: whether the program
-  treats an argument as code (`sh -c`, `eval`, `find -exec`) or as an option
-  (a value starting with `-`).
-- **HTML (`LangSec/Html/`)**: the WHATWG tokenizer where the model covers a
-  construct, errors elsewhere. Values may go into text and quoted attribute
-  values. Not into event handlers, `style`, `srcdoc`, `srcset`, `<meta
-  content>`, or a URL attribute whose scheme the constant text does not fix yet
-  (the value could start with `javascript:`); not into raw text elements such as
-  `script`, comments, unquoted values or the inside of a tag. The property is
-  about tokens, not about the tree the tree builder makes from them.
+### 5.2 Repetition
 
-## 4. Building blocks
+`join` and loops build lists of unknown length. A template may contain a
+**repetition** of a sub-template (several holes, nested repetitions), in two
+forms:
 
-- **Encoders**, in two forms:
-  - **Replacement table** (character → replacement text). Safety is proved
-    *once*, generically, for every table that satisfies a set of checkable
-    conditions. The conditions are checked by `decide`, so a concrete table
-    needs no hand-written proof, and a violation yields a counterexample.
-  - **Arbitrary Lean function** `String → String`, with its own proof, for
-    encoders that are not tables.
-  - **Lossy tables** (shell and HTML). Some encoders replace characters
-    instead of escaping them: the OWASP Java Encoder writes a space for control
-    characters and non-characters. A table says so with `subst` (`(c, d)`: `c`
-    is written so that it is read back as `d`). The guarantee is then the same
-    token structure, with the value read back with these replacements made
-    (`Core.Spec.normalizeAll` in `verdict_sound`); without `subst` it is read
-    back exactly. `lake exe check` names the holes with such an encoder. The
-    SQL checks ignore `subst` and require an exact read-back.
-- **Validators** are first-class next to encoders. In a number context
-  escaping does not help. A validator accepts or rejects a value, and the
-  proof is: every accepted value becomes exactly one number token.
-- **Query sites.** The agent gives only the template: its constant text parts
-  and, for each hole, the encoder or validator used. Lean computes the context
-  of every hole from the lexer model itself and checks that the building block
-  fits that context. A hole in a forbidden position (for example, bare SQL
-  code) is a finding.
-- **Hole positions.** A string hole must be inside a string literal. Constant
-  text may come before and after it in the same literal (`LIKE '%<hole>%'`),
-  but each literal holds at most one hole and must close before the next hole.
-  The proof is about structure only: `%` and `_` in a value still act as `LIKE`
-  wildcards, which is a question of meaning, not of injection. A number hole
-  must stand between two tokens and be followed by a character that ends a
-  number. Other positions are reported as "not checkable".
-- **Parameterised queries** (`PreparedStatement`, `$1`, `?`) count as a safe
-  sink by assumption, without proof. Their safety depends on the database
-  driver. They are listed in the trusted base.
-- **Counterexample search** is part of v1: `decide` for small inputs plus
-  random search, run before or when a proof fails.
+* `join sep body`: `body₁ sep body₂ sep ... bodyₙ` (`",".join(fields)`);
+* `terminated sep body`: `body₁ sep ... bodyₙ sep` (one line plus `\n` per file,
+  as `ls` writes it).
 
-## 5. From source code to the Lean model
+The analysis requires a fixpoint: the consumer's state after `body sep` is the
+state before `body`. Then (R) holds for every number of repetitions. An empty
+list must be distinguishable from every non-empty one. For `join` with a body
+that can be empty, `[]` and `[""]` give the same text, so the analysis reports
+this as a finding unless the specification declares the list non-empty (a
+visible precondition, like B3 of `vls` in the handoff document).
 
-There is no per-language front end. Instead:
+### 5.3 Nesting
 
-1. An **LLM agent** reads the source and writes the Lean model (encoder table
-   or function, and the template of each query site).
-2. A **differential test** checks the translation:
-   - Lean generates inputs, biased towards dangerous characters
-     (`'`, `\`, `"`, NUL, newline, non-ASCII);
-   - it sends them as JSON lines on stdin to a small **adapter** in the target
-     language, which calls the real function and writes the result to stdout;
-   - Lean compares each result with its model. They must be equal.
+The content of a token can be text of another language: a CSV line as a shell
+argument (`"printf %s " + shlex.quote(",".join(fields))`), a URL in an HTML
+attribute (`<a href="/s?q=` + html(urlenc(v)) + `">`).
 
-The adapter is the only language-specific part and is written by the agent.
-Test inputs are valid Unicode scalar values only; strings with lone surrogates
-are not covered.
+* The specification declares, per token, the inner language of its decoded
+  content. The outer language may *require* such a declaration (HTML `href`,
+  the argument of `sh -c`); without it the position stays a finding.
+* Depth is arbitrary.
+* Encoder chains are checked layer by layer: the outer check shows that the
+  token's content is exactly the inner text, the inner check runs on that text.
+  Two tables compose to a table whose entries read back as strings.
+* Lossy layers are allowed; their replacements are carried through the chain.
 
-The package does not generate code in target languages. Encoders are written
-by the agent in the target language and proved via their Lean model.
+### 5.4 Code without a contract
 
-## 6. Trusted base (not proved)
+When the code does not determine the inner language:
 
-- That the agent translated the code correctly. Mitigated, not proved, by the
-  differential test.
-- That `lake exe check` computes `verdict` correctly: it runs it as a program,
-  not in the kernel (§2a).
-- That the Lean lexer model matches the real database. Checked by tests taken
-  from the documentation, by review, and in CI against PostgreSQL 17 and MySQL
-  8.4 (`lake exe db-cases`, `scripts/test-databases.sh`): string literals
-  (random bodies, escape sequences, and values written by the proved
-  encoders), numbers, and comments must give exactly the value the model
-  predicts. Other server versions and settings are not tested; the test asserts
-  the settings the model assumes (`standard_conforming_strings = on`; no
-  `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES`). The comparison found one model bug,
-  now fixed: in MySQL a newline right after `--` ends the comment at once.
-- That the shell model matches `sh`. Checked in CI against dash and bash
-  (`lake exe shell-cases`, `scripts/test-shells.sh`): the argv a shell gives
-  `printargs <text>` must be exactly the model's words.
-- That the HTML model matches the WHATWG tokenizer. Checked in CI against
-  html5lib (`lake exe html-cases`, `scripts/test-html.sh`). Browsers are not
-  tested directly.
-- That the connection uses UTF-8.
-- That parameterised queries are safe in the database driver.
-- Strings with lone surrogates.
-- Lean itself and its kernel.
+1. **The inner language follows from a consumer in the code** (the content
+   flows into `split`, `json.loads`, `sh -c`): the agent models that consumer.
+2. **No consumer is visible** (a file for third parties, an external system):
+   the token stays **opaque**. The verdict is *not proved (no contract)*, with a
+   non-zero exit code, unless the specification marks the token
+   `opaque "<reason>"`, a visible decision that review can see. If the agent
+   picks a preset instead (RFC 4180), the report states it as an assumption.
+3. **The outer language marks the position as code** (`href` with an open
+   scheme, `onclick`, the argument of `sh -c`): opaque is not allowed, the
+   verdict is *not proved*.
 
-## 7. Tools and process
+For a producer without a visible consumer the separators can only be guessed.
+Characters of the constant text between two holes are probably separators; the
+report gives a **lint hint** ("the value may contain `,`, which separates the
+holes"), never a proof. The agent also looks for **test code** that shows how
+the output is read; if there is none, that is a hint too. Black-box inference
+from samples (logs, test data; Curley and Harang, SPW 2016) may *suggest* a
+model and seeds for the differential test, never a proof.
 
-- **`lake exe check`** reports, for each query site, one of: *proved*,
-  *counterexample: ...*, or *not checkable*. Output is both human-readable and
-  JSON. It rejects any result that relies on `sorry` or on axioms other than
-  Lean's standard ones (`propext`, `Quot.sound`, `Classical.choice`).
-- **CI of this repo:** `lake build`, no `sorry`, and `#print axioms` on the
-  main theorems shows only the standard axioms. There is no further
-  development pipeline.
-- **Agent skill** `.claude/skills/verify-injection/` gives agents the loop:
-  write code → write the Lean model → `lake exe check` → differential test →
-  on a counterexample, fix the code, never the check.
+This is a boundary of the approach, and deliberately so: applications that
+exchange data without a defined contract are an architectural problem, which
+proofs cannot fix. It is an open thread (§13).
 
-## 8. Dependencies and conventions
+## 6. Guards
 
-- Lean pinned to the current stable release via `lean-toolchain`.
-- No dependencies beyond Lean itself: no Mathlib, no Batteries, no
-  `Plausible`. Random inputs come from a small generator of our own
-  (`LangSec/DiffTest.lean`).
-- Namespace `LangSec`, modules such as `LangSec.Sql.Lexer`,
-  `LangSec.Encoder.Table`, `LangSec.Site`. The later targets are in
-  `LangSec.Shell` and `LangSec.Html`, on top of `LangSec.Core`.
-- All code, comments and documents are in English.
+A guard says how the program treats a hole's value. Every guard is checked by
+evaluation for the context the analysis found; a failed check yields a
+counterexample where one is found.
 
-## 9. Demos (`examples/`)
+### 6.1 Replacement tables
 
-One small program each in Java, TypeScript and Python, each with at least:
+A table maps characters to replacement text. Safety is proved *once*, for every
+table and every context (`Core.Context.encOkAs_of_tableCheckAt`): only the
+characters that are special in the context and those the table lists need
+checking. A table may declare lossy replacements (`subst`: `c` is written so
+that it reads back as `d`, as the OWASP Java Encoder does for control
+characters); the leaf then holds the value with these replacements.
 
-- a **safe** escaper for PostgreSQL;
-- an escaper that is **unsafe only under MySQL**: it doubles quotes, so
-  `\'` breaks out of the literal;
-- a **number site without a validator**: counterexample `1 OR 1=1`.
+### 6.2 Guarded alternatives
 
-Together these show all three outcomes (proved, counterexample, differential
-test) on real code, for both use cases.
+Some encoders choose the spelling by the value: CSV with minimal quoting,
+`shlex.quote`, JSON string escapes. Such an encoder is a list of **branches**,
+each `if the value matches R then prefix ++ table(value) ++ suffix`, the last
+one usually unconditional. Each branch is checked from the hole's context over
+the values that match its condition: the text must stay in the token and add
+exactly the (normalised) value to its content. Branches may end in different
+states of the automaton, as long as the token they form has the same kind and
+the constant text after the hole continues the same way from each of them.
+
+### 6.3 Validators
+
+In some contexts escaping does not help (a number). A validator accepts or
+rejects a value. Version 2 describes the accepted values as a **regular
+language** (a regular expression, from `isdigit`, `re.fullmatch`, length
+checks) instead of only a character set. The check explores the product of the
+expression's derivatives with the context's automaton: every accepted value
+must stay in the token and be read back as itself. This also handles empty
+values correctly.
+
+### 6.4 Raw
+
+No encoding, no validation. Never safe, except where the language has no
+special characters at all in the context.
+
+### 6.5 Attack values
+
+Counterexamples are searched with values **generated from the automaton**: from
+the hole's context, a breadth-first search over the step function finds the
+shortest texts that end the token, change the mode or produce another token
+(`'`, `--`, `$(`, `<script`, a newline, a separator), over the alphabet of the
+special characters of all reachable modes and the characters of the constant
+text. Hand-written attack lists only add to these.
+
+## 7. Specifications and verdicts
+
+A specification describes one site: the consumer (a building block, possibly
+with nested inner languages), the template, and the guard of each hole. `lake
+exe check` reports for each site:
+
+* *proved*: (R) holds; lossy holes, normalisations and opaque tokens marked
+  `opaque "<reason>"` are listed;
+* *counterexample*: a value, the text, and the tree it gives;
+* *not proved*: with the reason, including *no contract* (§5.4), *parse tree
+  differs, AST possibly equal* (§2.3) and *not supported* (§3, §4.2);
+* *rejected*: the proofs use `sorry` or a non-standard axiom.
+
+The exit code is 0 only if every site is proved. `SiteSpec.verdict_sound`
+proves that *proved* means (R).
+
+## 8. Internal representation
+
+The generic core of version 1 stays the foundation:
+
+* `Core.Lexer`: a state machine that reads one character per step and emits
+  tokens, failing closed on whatever it does not model;
+* `Core.Context`: the places where a value may go, with a sub-automaton for the
+  inside of a token that does not see the content so far;
+* `Core.analyze` and its soundness theorem; the guard checks by evaluation.
+
+On top of it, a **format description**: states, character classes and actions
+(add decoded text to the token, end the token and consume or re-read the
+character, emit a separator; push or pop a stack is still to come, §14). The
+library builds a `Core.Lexer` and a `Core.Context` from every description and
+proves their obligations once, generically; a concrete description needs no
+proof. The stack is meant to live in the context's *frame*, which a value cannot
+change, so that nesting (brackets, JSON-like structure) is covered by the same
+proofs; until then, nesting is unrolled to a fixed depth in the states. Token kinds are
+part of the description, so tokens of different states can be the same kind
+(§2.1).
+
+There is no parser generator for now. Context-free building blocks (`json`) are
+built by hand on the description; a generator follows if their number grows.
+
+## 9. From source code to the model, and testing the model
+
+There is no front end per programming language. An **agent** reads the source
+and writes the model: the consumer as building blocks, the template, the
+guards. Three kinds of differential tests check the translation, all by
+sending generated inputs as JSON lines to a small **adapter** in the target
+language:
+
+* **encoders and validators** (`lake exe difftest`): the real function and its
+  model must give the same output, or accept the same values;
+* **consumers** (lexer difftest): the real consumer (`split`, `csv.reader`, a
+  `wc -l` process) and the model must give the same fields for texts built from
+  the template with attack values;
+* **building blocks against runtimes and target systems**, in CI: PostgreSQL and
+  MySQL (`db-cases`), dash and bash (`shell-cases`), html5lib (`html-cases`),
+  Python, Java, Node.js and coreutils for the string operations (§4.2).
+
+Test inputs are biased towards the characters that are special somewhere
+(quotes, backslashes, separators, newlines, NUL, non-ASCII).
+
+## 10. Trusted base (not proved)
+
+* That the agent translated the code correctly. Mitigated, not proved, by the
+  differential tests.
+* That `lake exe check` computes `verdict` correctly: it runs it as a program,
+  not in the kernel. A kernel-checked statement for one site comes from a
+  theorem proved by `decide`; today that works for small hand-written blocks
+  (`ls -b | wc -l` in about a second), not for blocks made with `Fmt.build`
+  (SQL, shell, HTML), whose state numbering uses a hash map the kernel cannot
+  evaluate (§14).
+* That the building blocks match the real systems and runtimes: tested in CI
+  for the versions and settings stated there, not proved.
+* That token kinds are what the real lexer hands to its parser (§2.1).
+* That the connection and the files use UTF-8; lone surrogates.
+* That parameterised queries are safe in the database driver.
+* Opaque tokens marked `opaque "<reason>"`.
+* Lean itself and its kernel.
+
+## 11. Tools and process
+
+* `lake exe check`, `lake exe difftest` (encoders, validators, consumers),
+  `lake exe axiom-audit`, the case generators for the CI comparisons.
+* The agent skill `.claude/skills/verify-injection/` gives agents the loop:
+  find the sites and their consumers → write the model → `lake exe check` →
+  differential tests → on a counterexample, fix the code, never the check.
+  It includes looking for test code and the hints of §5.4.
+
+## 12. The version 1 models
+
+The hand-written models of SQL, the shell and HTML (formerly `LangSec/Sql/`,
+`LangSec/Shell/`, `LangSec/Html/`) are kept as **reference oracles** for the
+tests, in `LangSecTest/Reference/`, with their namespaces unchanged. The
+building blocks built on format descriptions must give the same result:
+`lake exe reference-compare` runs both on the probe texts of each block, all
+short strings over its special characters and random texts, and CI fails on
+any difference that is not documented in `LangSecTest/Reference/*Block.lean`.
+Users get only building blocks; there is no second way to write a language for
+them. `LangSecTest/Reference/Verdicts.lean` compares the verdicts of the
+example sites under both.
+
+## 13. Open threads
+
+* Contracts between applications that exchange data without a defined format
+  (§5.4): to be addressed outside this package.
+* Static inference of the consumer's structure from code (§4.4).
+* A parser generator for context-free building blocks (§8).
+* Further runtimes for the catalogue (§4.2).
+
+## 14. Acceptance criteria, status and known limits
+
+Version 2 is done when these run as examples, with their CI comparisons:
+
+* `ls | wc -l`: plain `ls` gives a counterexample (a newline in a file name),
+  an escaping `ls -b` is proved;
+* the `vls` bug B1 from the handoff document: without escaping `:` a file name
+  `a:` gives a counterexample, with the fix it is proved;
+* a CSV-like format built with `",".join` and read with `split(",")` in Python
+  and in Java, which also shows Java dropping trailing empty fields;
+* all CI comparisons of version 1, against the reference oracles.
+
+### Status
+
+All five phases are implemented, in this order: (1) core, (2) building blocks,
+(3) nesting and opaque tokens, (4) migration of SQL, shell and HTML, (5) skill,
+README and the acceptance examples.
+
+The acceptance examples are in `LangSec/Examples/AdHoc.lean`
+(`lake exe check LangSec.Examples.AdHoc`):
+
+| Site | Verdict |
+|---|---|
+| `ls \| wc -l` | counterexample `"a\nb"`: a name with a newline counts twice |
+| `ls -b \| wc -l` | proved |
+| `vls`, bug B1 | counterexample: a name ending in `:` (here `:`) reads as a header |
+| `vls`, fixed | proved |
+| `",".join` / Python `split(",")`, fields without `,` | not proved: `[]` and `[""]` give the same text |
+| the same, non-empty list | proved |
+| `String.join` / Java `split(",")`, fields without `,` | counterexample: an empty last field is dropped |
+| the same, non-empty fields | proved |
+| `csv.writer` / `csv.reader`, rows and fields | proved |
+| a report line without a reader, format assumed | counterexample, with the assumption and lint hints |
+| the same, no contract | not proved (no contract), exit code 1 |
+
+The consumers they use are compared in CI with Python, Java, `wc -l` and
+`ls` (`scripts/test-blocks.sh`), and the hand-written `vls` reader with its
+Python implementation (`lake exe difftest --consumer`, `scripts/test-difftest.sh`).
+
+The SQL, shell and HTML blocks agree with the version 1 oracles on every
+compared text except the documented differences: the shell block reads a quoted
+keyword as the command name (`'if'`) as a word, where version 1 failed closed,
+and a quoted digit before a redirection (`'2'>x`) as a word, where version 1 read
+an IO number (in POSIX only unquoted digits are one; dash and bash agree); the SQL
+block fails closed on PostgreSQL comments nested
+deeper than 8. They are also compared, as before, with PostgreSQL 17 and
+MySQL 8.4, dash and bash, and html5lib.
+
+Verdicts that changed with the migration are all sharper, each with a
+counterexample that the real system confirms:
+
+* a hole after `ORDER BY` with a quote-doubling or backslash escaper
+  (`sortByColumn`, `sortBooks`): version 1 said *not proved*, the block finds
+  `1 OR 1=1`;
+* a command name from a value (`commandFromValue`): the block finds `if`;
+* an unquoted HTML attribute value with an escaper that leaves white space alone
+  (`avatar`, `badge` in `tests/consumer`): the block finds `x\tx`, a new
+  attribute; replayed through the Java code and the Spring app and parsed with
+  html5lib in CI.
+
+### Known limits
+
+* **The blocks are finite-state.** `Desc` has no stack yet (§8): nesting is
+  unrolled to a fixed depth, and deeper input fails closed (PostgreSQL's nested
+  comments: depth 8). Context-free consumers with unbounded nesting (`json`)
+  need the stack in the frame, which is not implemented.
+* **No kernel check for built blocks.** `decide` reduces the verdict of a small
+  hand-written block, not of the blocks made with `Fmt.build` (§10).
+* **Separators of one character.** `Py.split` and `Java.split` take a character;
+  `split(", ")` and regular-expression separators are not in the catalogue.
+* **The catalogue is small**: coreutils lines and NUL records, Python `split`,
+  `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`. No
+  JavaScript blocks yet, no `json`.
+* **Lossy layers in a nest** are supported when all branches of the outer guard
+  share one codec; otherwise the nested site is *not proved*.
+* **`csv.writer` with one empty field**: the writer's special case (`""`) is a
+  separate guard (`Py.csvOnlyField`); with the general field guard, a row of
+  one empty field reads as an empty row (a counterexample, correctly).
+* **HTML URLs**: a URL attribute counts as fixed only through constant text with
+  `:`, `/`, `?` or `#` before the hole; values are allowed only in plain and in
+  such URL attributes, not in `style`, `srcset`, event handlers or `<meta
+  content>`. There is no URL block yet to nest into `href`.
+* **Static inference** of the consumer from code (§4.4) and black-box inference
+  are future work; the agent writes the model and the differential tests check it.
+
+## 15. Dependencies and conventions
+
+* Lean pinned via `lean-toolchain`. No dependencies beyond Lean: no Mathlib, no
+  Batteries, no `Plausible`. Random inputs come from a small generator of our
+  own (`LangSec/DiffTest.lean`).
+* Namespace `LangSec`; the generic core in `LangSec.Core`.
+* All code, comments and documents are in English.
+
+## 16. Related work
+
+* Hermerschmidt, Kugelmann, Rumpe: *Towards More Security in Data Exchange:
+  Defining Unparsers with Context-Sensitive Encoders for Context-Free
+  Grammars*, IEEE SPW 2015.
+* Su, Wassermann: *The Essence of Command Injection Attacks in Web
+  Applications*, POPL 2006. Ray, Ligatti: *Defining Code-Injection Attacks*,
+  POPL 2012.
+* Curley, Harang: *Grammatical Inference and Machine Learning Approaches to
+  Post-Hoc LangSec*, IEEE SPW 2016.
+* Schröder, Cito: *Grammars for Free: Toward Grammar Inference for Ad Hoc
+  Parsers*, ICSE-NIER 2022; *Static Inference of Regular Grammars for Ad Hoc
+  Parsers*, OOPSLA 2025 (Panini).
+* `lib-security-property` (Verus): record safety and structure safety for
+  line-based formats, see `HANDOFF-langsec-lib-security-property.md`.

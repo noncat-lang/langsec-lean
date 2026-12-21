@@ -10,9 +10,8 @@ import LangSec.Check.Eval
 lake exe check [--json] Module...
 ```
 
-Finds every declaration of type `LangSec.SiteSpec` (SQL), `LangSec.Shell.SiteSpec`
-or `LangSec.Html.SiteSpec` defined in the given modules (which must be built
-first) and reports, for each site:
+Finds every declaration of type `LangSec.Fmt.SiteSpec` defined in the given modules
+(which must be built first) and reports, for each site:
 
 * `PROVED`: `SiteSpec.verdict` is `proved`, which by `SiteSpec.verdict_sound`
   means syntactic confinement for every value the guards let through;
@@ -30,28 +29,15 @@ Exit code: 0 if every site is proved, 1 otherwise, 2 on a usage error.
 
 namespace LangSec.Check
 
-open Lean LangSec LangSec.Sql
+open Lean LangSec
 
 def str (cs : List Char) : String := String.ofList cs
 
-def tokenText : Token → String
-  | .word s => s!"word({str s})"
-  | .quotedIdent s => s!"ident({repr (str s)})"
-  | .str s => s!"str({repr (str s)})"
-  | .num s => s!"num({str s})"
-  | .param s => s!"param({str s})"
-  | .op c => s!"op({c})"
-  | .comment => "comment"
-
-def tokensText (toks : List Token) : String := " ".intercalate (toks.map tokenText)
-
-def outcomeText : Except LexError (List Token) → String
-  | .ok toks => tokensText toks
-  | .error e => s!"lexer error: {SiteSpec.describeLexError e}"
-
-def dialectName : Dialect → String
-  | .postgres => "postgres"
-  | .mysql => "mysql"
+/-- The replacements a lossy codec makes: `(c, d)`, `c` is read back as `d`. -/
+def substs : Core.Codec → List (Char × Char)
+  | .table t => t.subst
+  | .comp i o => substs i ++ o.subst
+  | .after k o => substs k ++ substs o
 
 /-- The result for one site. -/
 structure Report where
@@ -75,14 +61,24 @@ def Report.toText (r : Report) : String :=
     | "proved" => "PROVED"
     | "counterexample" => "COUNTEREXAMPLE"
     | "not-proved" => "NOT PROVED"
+    | "no-contract" => "NOT PROVED (no contract)"
     | _ => "REJECTED"
   let head := s!"{label}  {r.name}  [{r.decl}]"
   "\n".intercalate (head :: r.details.map ("    " ++ ·))
 
-def report (decl : Name) (s : SiteSpec) (forbidden : Array Name) : Report :=
+/-- The report for a site of design version 2 (`LangSec.Fmt.SiteSpec`). -/
+def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report :=
+  let F := s.fmt
+  let toksText (ts : List F.L.Tok) : String :=
+    if ts.isEmpty then "(no tokens)" else " ".intercalate (ts.map F.tokText)
+  let outText : Except F.L.Err (List F.L.Tok) → String
+    | .ok ts => toksText ts
+    | .error e => s!"lexer error: {F.errText e}"
   let base : Report :=
-    { decl, name := s.name, dialect := dialectName s.dialect, status := "", details := [],
-      fields := [] }
+    { decl, name := s.name, dialect := F.name, status := "", details := [], fields := [] }
+  let assumed := (match s.contract with
+    | .assumed why => [s!"assumed consumer: {why}"]
+    | _ => []) ++ s.hints.map ("hint: " ++ ·)
   if !forbidden.isEmpty then
     let axs := forbidden.toList.map toString
     { base with
@@ -91,100 +87,59 @@ def report (decl : Name) (s : SiteSpec) (forbidden : Array Name) : Report :=
       fields := [("axioms", Json.arr (axs.map Json.str).toArray)] }
   else
     match s.verdict with
-    | .proved skel =>
+    | .proved A =>
+      let v := Fmt.SiteSpec.valsFor (fun _ => "<value>".toList) 1 s.tmpl
+      let opaques := (Fmt.holesOf s.plainTmpl).filterMap fun h => match h.role with
+        | .opaque r => some s!"hole {h.idx} is opaque: {r}"
+        | _ => none
+      let nested := s.nests.map fun n => s!"hole {n.hole}: inner site ({n.fmt.name}) proved"
+      let lossy := (Fmt.holesOf s.plainTmpl).filterMap fun h =>
+        let ps := (h.guard.bs.flatMap fun b => substs b.codec).eraseDups
+        if ps.isEmpty then none else
+          let targets := (ps.map Prod.snd).eraseDups
+          let groups := targets.map fun d =>
+            let cs := (ps.filter (·.2 == d)).map Prod.fst
+            let shown := ", ".intercalate ((cs.take 3).map fun c => toString (repr c))
+            let more := if cs.length > 3 then s!" and {cs.length - 3} more" else ""
+            s!"{shown}{more} read back as {repr d}"
+          some s!"hole {h.idx} is lossy: {"; ".intercalate groups}"
+      let notes := assumed ++ lossy ++ opaques ++ nested
       { base with
         status := "proved"
-        details := [s!"tokens: {tokensText (fill skel (s.holes.map fun _ => "<value>".toList))}"] }
+        details := s!"tokens (one item per list): {toksText (A.expected (Fmt.guardSem F).read v)}" :: notes
+        fields := notes.map fun a => ("note", Json.str a) }
     | .counterexample cx =>
       { base with
         status := "counterexample"
         details := [s!"hole:     {cx.hole}", s!"value:    {repr (str cx.value)}",
-          s!"query:    {str cx.query}", s!"lexes to: {outcomeText cx.outcome}",
-          s!"expected: {tokensText cx.expected}"]
+          s!"text:     {repr (str cx.text)}", s!"lexes to: {outText cx.outcome}",
+          s!"expected: {toksText cx.intended}"] ++ assumed
         fields := [("hole", Json.num cx.hole), ("value", Json.str (str cx.value)),
-          ("query", Json.str (str cx.query)), ("lexesTo", Json.str (outcomeText cx.outcome)),
-          ("expected", Json.str (tokensText cx.expected))] }
+          ("query", Json.str (str cx.text)), ("lexesTo", Json.str (outText cx.outcome)),
+          ("expected", Json.str (toksText cx.intended))] }
     | .notProved reason =>
       { base with
         status := "not-proved"
-        details := [reason]
+        details := reason :: assumed
         fields := [("reason", Json.str reason)] }
-
-def coreTokensText (G : Core.Lang) (toks : List G.L.Tok) : String :=
-  " ".intercalate (toks.map G.tokText)
-
-def coreOutcomeText (G : Core.Lang) : Except G.L.Err (List G.L.Tok) → String
-  | .ok toks => coreTokensText G toks
-  | .error e => s!"lexer error: {G.errText e}"
-
-/-- The report for a site of a generic language (shell, HTML). -/
-def reportCore (G : Core.Lang) (decl : Name) (s : Core.Spec G) (forbidden : Array Name) :
-    Report :=
-  let base : Report :=
-    { decl, name := s.name, dialect := G.name, status := "", details := [], fields := [] }
-  if !forbidden.isEmpty then
-    let axs := forbidden.toList.map toString
-    { base with
-      status := "rejected"
-      details := [s!"depends on: {", ".intercalate axs}"]
-      fields := [("axioms", Json.arr (axs.map Json.str).toArray)] }
-  else
-    match s.verdict with
-    | .proved skel =>
-      let lossy := (s.holes.zipIdx.filterMap fun ((g, _), i) =>
-        match g with
-        | .table t => if t.subst.isEmpty then none else some (i, t.subst.length)
-        | _ => none)
-      let notes := lossy.map fun (i, n) =>
-        s!"hole {i}: the encoder replaces {n} characters instead of escaping them; the value is read back with these replacements"
+    | .noContract reason =>
       { base with
-        status := "proved"
-        details := s!"tokens: {coreTokensText G (Core.fill skel (s.holes.map fun _ => "<value>".toList))}" :: notes
-        fields := if lossy.isEmpty then [] else
-          [("replacements", Json.arr (lossy.toArray.map fun (i, n) =>
-            Json.mkObj [("hole", Json.num i), ("characters", Json.num n)]))] }
-    | .counterexample cx =>
+        status := "no-contract"
+        details := reason :: assumed
+        fields := [("reason", Json.str reason)] }
+    | .innerCounterexample hole detail =>
       { base with
         status := "counterexample"
-        details := [s!"hole:     {cx.hole}", s!"value:    {repr (str cx.value)}",
-          s!"text:     {str cx.query}", s!"lexes to: {coreOutcomeText G cx.outcome}",
-          s!"expected: {coreTokensText G cx.expected}"]
-        fields := [("hole", Json.num cx.hole), ("value", Json.str (str cx.value)),
-          ("query", Json.str (str cx.query)), ("lexesTo", Json.str (coreOutcomeText G cx.outcome)),
-          ("expected", Json.str (coreTokensText G cx.expected))] }
-    | .notProved reason =>
-      { base with
-        status := "not-proved"
-        details := [reason]
-        fields := [("reason", Json.str reason)] }
+        details := [s!"inner site of hole {hole}: {detail}"]
+        fields := [("hole", Json.num hole), ("inner", Json.str detail)] }
 
-/-- The kinds of site specifications `check` knows. -/
-inductive Kind where
-  | sql
-  | shell
-  | html
-
-def kinds : List Kind := [.sql, .shell, .html]
-
-def Kind.typeName : Kind → Name
-  | .sql => ``SiteSpec
-  | .shell => ``Shell.SiteSpec
-  | .html => ``Html.SiteSpec
-
-def Kind.report (env : Environment) (decl : Name) (forbidden : Array Name) :
-    Kind → Except String Report
-  | .sql => (evalSpec env decl).map fun spec => Check.report decl spec forbidden
-  | .shell =>
-    (evalAs (Core.Spec Shell.lang) env decl).map fun spec =>
-      reportCore Shell.lang decl spec forbidden
-  | .html =>
-    (evalAs (Core.Spec Html.lang) env decl).map fun spec =>
-      reportCore Html.lang decl spec forbidden
+def reportOf (env : Environment) (decl : Name) (forbidden : Array Name) : Except String Report :=
+  (evalAs1 Fmt.SiteSpec env decl).map fun spec => reportFmt decl spec forbidden
 
 def usage : String :=
   "usage: lake exe check [--json] Module...\n" ++
-  "Checks every site specification (LangSec.SiteSpec, LangSec.Shell.SiteSpec,\n" ++
-  "LangSec.Html.SiteSpec) defined in the given (built) modules."
+  "Checks every site specification (LangSec.Fmt.SiteSpec) defined in the given\n" ++
+  "(built) modules."
 
 def run (args : List String) : IO UInt32 := do
   let json := args.contains "--json"
@@ -194,20 +149,20 @@ def run (args : List String) : IO UInt32 := do
     return 2
   initSearchPath (← findSysroot)
   let env ← importModules (mods.map fun m => { module := m }).toArray {}
-  let mut decls : Array (Name × Kind) := #[]
+  let mut decls : Array Name := #[]
   for (declName, info) in env.constants.toList do
     let some modIdx := env.getModuleIdxFor? declName | continue
     unless mods.contains env.header.moduleNames[modIdx.toNat]! do continue
     if declName.isInternal then continue
-    if let some k := kinds.find? (fun k => info.type == mkConst k.typeName) then decls := decls.push (declName, k)
-  decls := decls.qsort (·.1.toString < ·.1.toString)
+    if info.type == mkConst ``Fmt.SiteSpec then decls := decls.push declName
+  decls := decls.qsort (·.toString < ·.toString)
   if decls.isEmpty then
     IO.eprintln s!"check: no site specification found in {mods}"
     return 2
   let mut reports : Array Report := #[]
-  for (decl, kind) in decls do
+  for decl in decls do
     let forbidden ← forbiddenAxioms env decl
-    match kind.report env decl forbidden with
+    match reportOf env decl forbidden with
     | .ok r => reports := reports.push r
     | .error e =>
       reports := reports.push

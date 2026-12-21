@@ -1,4 +1,4 @@
-import LangSec.Examples.Encoders
+import LangSecTest.Reference.Examples.Encoders
 
 /-!
 # Tests for table encoders

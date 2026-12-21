@@ -1,4 +1,5 @@
-import LangSec.Shell.Encoders
+import LangSec.Fmt.Blocks.Shell
+import LangSec.Fmt.Blocks.Encoders
 
 /-!
 # Example shell command sites, for `lake exe check`
@@ -15,41 +16,41 @@ import LangSec.Shell.Encoders
 
 namespace LangSec.Examples
 
-open LangSec.Core LangSec.Shell LangSec.Encoder
+open LangSec.Fmt
 
-def convertShlex : Shell.SiteSpec where
+def convertShlex : SiteSpec where
   name := "convert (sh, shlex.quote)"
-  pre := "convert "
-  holes := [(.encoder .none shlexQuote shlexQuote_none, " -resize 50% out.png")]
+  fmt := Blocks.Sh.command.format
+  parts := ["convert ", .hole Blocks.Sh.shlexQuote, " -resize 50% out.png"]
 
-def grepSingleQuoted : Shell.SiteSpec where
+def grepSingleQuoted : SiteSpec where
   name := "grep (sh, '\\'' inside single quotes)"
-  pre := "grep -r -- '"
-  holes := [(.table sqEscape, "' /srv/docs")]
+  fmt := Blocks.Sh.command.format
+  parts := ["grep -r -- '", .hole Blocks.Sh.sqEscape, "' /srv/docs"]
 
-def echoDoubleQuoted : Shell.SiteSpec where
+def echoDoubleQuoted : SiteSpec where
   name := "echo (sh, backslash-escaping inside double quotes)"
-  pre := "echo \"Hello, "
-  holes := [(.table dqEscape, "!\" > /tmp/greeting")]
+  fmt := Blocks.Sh.command.format
+  parts := ["echo \"Hello, ", .hole Blocks.Sh.dqEscape, "!\" > /tmp/greeting"]
 
-def pingRaw : Shell.SiteSpec where
+def pingRaw : SiteSpec where
   name := "ping (sh, no quoting)"
-  pre := "ping -c 1 "
-  holes := [(.raw, "")]
+  fmt := Blocks.Sh.command.format
+  parts := ["ping -c 1 ", .hole .raw]
 
-def rmTableUnquoted : Shell.SiteSpec where
+def rmTableUnquoted : SiteSpec where
   name := "rm (sh, single-quote table without the quotes)"
-  pre := "rm -f -- "
-  holes := [(.table sqEscape, "")]
+  fmt := Blocks.Sh.command.format
+  parts := ["rm -f -- ", .hole Blocks.Sh.sqEscape]
 
-def dqWithoutDollar : Shell.SiteSpec where
+def dqWithoutDollar : SiteSpec where
   name := "echo (sh, double-quote escaping without $)"
-  pre := "echo \""
-  holes := [(.table (.ofStrings [('\\', "\\\\"), ('"', "\\\"")]), "\"")]
+  fmt := Blocks.Sh.command.format
+  parts := ["echo \"", .hole (.table (.ofStrings [('\\', "\\\\"), ('"', "\\\"")])), "\""]
 
-def commandFromValue : Shell.SiteSpec where
+def commandFromValue : SiteSpec where
   name := "tool --version (sh, the value is the command)"
-  pre := ""
-  holes := [(.encoder .none shlexQuote shlexQuote_none, " --version")]
+  fmt := Blocks.Sh.command.format
+  parts := [.hole Blocks.Sh.shlexQuote, " --version"]
 
 end LangSec.Examples

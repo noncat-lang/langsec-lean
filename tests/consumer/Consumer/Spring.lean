@@ -6,46 +6,47 @@ import LangSec
 `ShopController` builds HTML with `+` and Spring's `HtmlUtils`, one site per handler:
 
 * `greeting`: proved (`HtmlUtils.htmlEscape(s)`, which also writes named references
-  such as `&auml;`: `Html.springHtmlEscape`).
-* `review`: proved (`HtmlUtils.htmlEscape(s, "UTF-8")`, only `&<>"'`: `Html.htmlEscape`).
+  such as `&auml;`: `Blocks.Html.springHtmlEscape`).
+* `review`: proved (`HtmlUtils.htmlEscape(s, "UTF-8")`, only `&<>"'`: `Blocks.Html.htmlEscape`).
 * `product`: proved (a URL path after `/img/`, and an attribute value).
 * `comment`: counterexample (no escaping).
-* `badge`: not proved (an unquoted attribute value: the hole is inside the tag).
+* `badge`: counterexample (an unquoted attribute value: white space ends it and starts a
+  new attribute).
 * `website`: not proved (the value could choose the URL scheme).
 -/
 
 namespace Consumer.Spring
 
-open LangSec LangSec.Core LangSec.Html
+open LangSec LangSec.Fmt
 
-def greeting : Html.SiteSpec where
+def greeting : Fmt.SiteSpec where
   name := "spring: ShopController.greeting"
-  pre := "<p class=\"greeting\">Welcome back, "
-  holes := [(.table springHtmlEscape, "!</p>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<p class=\"greeting\">Welcome back, ", .hole Blocks.Html.springHtmlEscape, "!</p>"]
 
-def review : Html.SiteSpec where
+def review : Fmt.SiteSpec where
   name := "spring: ShopController.review"
-  pre := "<blockquote>"
-  holes := [(.table htmlEscape, "</blockquote>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<blockquote>", .hole Blocks.Html.htmlEscape, "</blockquote>"]
 
-def product : Html.SiteSpec where
+def product : Fmt.SiteSpec where
   name := "spring: ShopController.product"
-  pre := "<img src=\"/img/"
-  holes := [(.table springHtmlEscape, ".png\" alt=\""), (.table springHtmlEscape, "\">")]
+  fmt := Blocks.Html.document.format
+  parts := ["<img src=\"/img/", .hole Blocks.Html.springHtmlEscape, ".png\" alt=\"", .hole Blocks.Html.springHtmlEscape, "\">"]
 
-def comment : Html.SiteSpec where
+def comment : Fmt.SiteSpec where
   name := "spring: ShopController.comment"
-  pre := "<div class=\"comment\">"
-  holes := [(.raw, "</div>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<div class=\"comment\">", .hole .raw, "</div>"]
 
-def badge : Html.SiteSpec where
+def badge : Fmt.SiteSpec where
   name := "spring: ShopController.badge"
-  pre := "<span class="
-  holes := [(.table springHtmlEscape, ">new</span>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<span class=", .hole Blocks.Html.springHtmlEscape, ">new</span>"]
 
-def website : Html.SiteSpec where
+def website : Fmt.SiteSpec where
   name := "spring: ShopController.website"
-  pre := "<a rel=\"nofollow\" href=\""
-  holes := [(.table springHtmlEscape, "\">website</a>")]
+  fmt := Blocks.Html.document.format
+  parts := ["<a rel=\"nofollow\" href=\"", .hole Blocks.Html.springHtmlEscape, "\">website</a>"]
 
 end Consumer.Spring

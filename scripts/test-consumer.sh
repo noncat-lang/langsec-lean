@@ -27,9 +27,9 @@ PY
 
 check Consumer.Python '{"findCustomer": "proved", "listOrders": "proved", "findOrderByRef": "counterexample"}'
 check Consumer.Java '{"findByCustomer": "proved", "findById": "proved", "findByStatus": "counterexample"}'
-check Consumer.JavaHtml '{"greeting": "proved", "profileLink": "proved", "bio": "counterexample", "status": "counterexample", "avatar": "not-proved", "homepage": "not-proved"}'
+check Consumer.JavaHtml '{"greeting": "proved", "profileLink": "proved", "bio": "counterexample", "status": "counterexample", "avatar": "counterexample", "homepage": "not-proved"}'
 check Consumer.JavaOwasp '{"title": "proved", "review": "proved", "image": "proved", "searchLink": "proved", "tooltip": "counterexample", "selectButton": "not-proved"}'
-check Consumer.TypeScript '{"findByAuthor": "proved", "listBooks": "proved", "searchByTitle": "proved", "sortBooks": "not-proved"}'
+check Consumer.TypeScript '{"findByAuthor": "proved", "listBooks": "proved", "searchByTitle": "proved", "sortBooks": "counterexample"}'
 
 # The OWASP Java Encoder, pinned.
 owasp_version=1.6.0
@@ -109,7 +109,7 @@ for r in ces:
         sys.exit(1)
 PY
 }
-replay Consumer.JavaHtml 2
+replay Consumer.JavaHtml 3
 replay Consumer.JavaOwasp 1
 
 ts="node --experimental-strip-types typescript/adapter.ts"

@@ -1,4 +1,4 @@
-import LangSec.Html.Lang
+import LangSecTest.Reference.Html.Lang
 
 /-!
 # Tests for the HTML tokenizer model

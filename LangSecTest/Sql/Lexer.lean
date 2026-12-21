@@ -1,4 +1,4 @@
-import LangSec.Sql.Lexer
+import LangSecTest.Reference.Sql.Lexer
 
 /-!
 # Tests for the SQL lexer model

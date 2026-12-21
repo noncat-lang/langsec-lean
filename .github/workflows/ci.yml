@@ -37,6 +37,8 @@ jobs:
         run: scripts/test-check.sh
       - name: Test lake exe difftest
         run: scripts/test-difftest.sh
+      - name: SQL, shell and HTML blocks against the version 1 models
+        run: lake exe reference-compare --count 5000
       - name: Lexer model against PostgreSQL 17 and MySQL 8.4
         env:
           PGHOST: 127.0.0.1
@@ -61,6 +63,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Building blocks against Python, Java, wc and ls
+        run: scripts/test-blocks.sh
       - name: Demos
         run: scripts/test-demos.sh
       - name: Integration test (LangSec as a dependency)

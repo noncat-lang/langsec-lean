@@ -29,7 +29,7 @@ python3 - "$report" <<'PY' || fail=1
 import json, sys
 got = {r["decl"].split(".")[-1]: r["status"] for r in json.loads(sys.argv[1])}
 expected = {"greeting": "proved", "review": "proved", "product": "proved",
-            "comment": "counterexample", "badge": "not-proved", "website": "not-proved"}
+            "comment": "counterexample", "badge": "counterexample", "website": "not-proved"}
 if got != expected:
     print(f"FAIL check Consumer.Spring: {got}, expected {expected}")
     sys.exit(1)

@@ -6,3 +6,14 @@ import LangSecTest.Shell.Lexer
 import LangSecTest.Shell.Sites
 import LangSecTest.Html.Lexer
 import LangSecTest.Html.Sites
+import LangSecTest.Fmt.Shell
+import LangSecTest.Fmt.AdHoc
+import LangSecTest.Fmt.Nest
+import LangSecTest.Reference.Examples.Sites
+import LangSecTest.Reference.Examples.Specs
+import LangSecTest.Reference.Examples.ShellSpecs
+import LangSecTest.Reference.Examples.HtmlSpecs
+import LangSecTest.Reference.ShellBlock
+import LangSecTest.Reference.SqlBlock
+import LangSecTest.Reference.HtmlBlock
+import LangSecTest.Reference.Verdicts

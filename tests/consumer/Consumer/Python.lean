@@ -3,45 +3,50 @@ import LangSec
 /-!
 # Model of `tests/consumer/python/app.py`
 
-Uses the guards that need a proof from the user (`.encoder`, `.validator`), to
-check that such proofs work from another project.
+Built only from LangSec's building blocks (`Fmt.Blocks.Sql`), with the guards the
+code uses written as a table and a regular validator, and a user-side theorem
+about one site, to check that the public API works from another project.
 -/
 
 namespace Consumer.Python
 
-open LangSec LangSec.Sql LangSec.Encoder LangSec.Validator
+open LangSec LangSec.Core LangSec.Fmt LangSec.Encoder
 
 /-- `escape_literal`: `s.replace("'", "''")`. -/
 def escapeLiteral : Table := .ofStrings [('\'', "''")]
 
+/-- One to `n` ASCII digits. -/
+def digitsUpTo (n : Nat) : Regex :=
+  let d : Regex := .cls (.oneOf "0123456789".toList)
+  (List.replicate (n - 1) (Regex.opt d)).foldl .seq d
+
 /-- `is_page_number`: `re.fullmatch(r"[0-9]{1,4}", s)`. -/
-def isPageNumber (v : List Char) : Bool := digitsUpTo 4 v
+def isPageNumber : Guard := .regex (digitsUpTo 4)
 
-/-- `find_customer`, with the encoder given as a function plus its proof. -/
-def findCustomer : SiteSpec where
+/-- `find_customer`. -/
+def findCustomer : Fmt.SiteSpec where
   name := "consumer: find_customer"
-  dialect := .postgres
-  pre := "SELECT * FROM customers WHERE name = '"
-  holes := [(.encoder '\'' escapeLiteral.encode (Table.stringSafe (by decide)), "'")]
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM customers WHERE name = '", .hole (.table escapeLiteral), "'"]
 
-/-- `list_orders`, with a custom validator plus its proof. -/
-def listOrders : SiteSpec where
+/-- `list_orders`. -/
+def listOrders : Fmt.SiteSpec where
   name := "consumer: list_orders"
-  dialect := .postgres
-  pre := "SELECT * FROM orders ORDER BY id LIMIT 20 OFFSET "
-  holes := [(.validator isPageNumber (digitsUpTo_numSafe .postgres 4), "")]
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM orders ORDER BY id LIMIT 20 OFFSET ", .hole isPageNumber]
 
 /-- `find_order_by_ref`: the reference is inserted without a check. -/
-def findOrderByRef : SiteSpec where
+def findOrderByRef : Fmt.SiteSpec where
   name := "consumer: find_order_by_ref"
-  dialect := .postgres
-  pre := "SELECT * FROM orders WHERE ref = "
-  holes := [(.rawNum, "")]
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM orders WHERE ref = ", .hole .raw]
 
-/-- A user-side theorem about one site, using only LangSec's public API. -/
-theorem findCustomer_safe (name : List Char) (hv : Dialect.postgres.validValue name) :
-    lexList .postgres (findCustomer.toSite.render [name]) =
-      .ok (fill ((findCustomer.toSite.skeleton .postgres).getD []) [name]) :=
-  Site.sound (by decide) ⟨⟨Table.stringSafe (by decide), hv⟩, trivial⟩
+/-- A user-side theorem, using only LangSec's public API: once `lake exe check` has
+computed the verdict `proved`, every value `escape_literal` lets through gives a query
+that lexes to the skeleton with the value in its place. -/
+theorem findCustomer_safe {A : Analysis findCustomer.fmt Hole}
+    (h : findCustomer.verdict = .proved A) {v : Val} (hv : findCustomer.Accepted v) :
+    findCustomer.lexOf v = .ok (A.expected (guardSem findCustomer.fmt).read v) :=
+  findCustomer.verdict_sound h hv
 
 end Consumer.Python

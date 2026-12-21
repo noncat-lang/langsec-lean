@@ -1,7 +1,9 @@
 # Adapters for testing `lake exe difftest`
 
-Small Python adapters, used by `scripts/test-difftest.sh`. Each one reads
-`{"input": ...}` lines and answers with the real function's result.
+Small Python adapters, used by `scripts/test-difftest.sh`. An encoder or validator
+adapter reads `{"input": ...}` lines and answers with the real function's result; a
+consumer adapter (`--consumer`) reads `{"text": ...}` lines and answers with the
+tokens the real parser finds.
 
 | Adapter | Function | Matches the model? |
 |---|---|---|
@@ -13,3 +15,8 @@ Small Python adapters, used by `scripts/test-difftest.sh`. Each one reads
 | `single_quotes_only.py` | `"'" + s + "'"` (shell) | no |
 | `html_escape.py` | Python's `html.escape` (HTML) | yes |
 | `html_escape_amp_last.py` | escapes `&` last, so `<` becomes `&amp;lt;` (HTML) | no |
+| `csv_field.py` | one field of Python's `csv.writer` (CSV) | yes |
+| `csv_field_no_doubling.py` | quotes the field but does not double `"` (CSV) | no |
+| `vls_reader.py` | a strict reader of vls documents (consumer) | yes |
+| `vls_reader_no_hex.py` | the same, but leaves `\xHH` undecoded (consumer) | no |
+| `py_csv_reader.py` | Python's `csv.reader` (consumer) | yes |

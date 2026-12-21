@@ -1,4 +1,4 @@
-import LangSec.Shell.Lang
+import LangSecTest.Reference.Shell.Lang
 
 /-!
 # Tests for the shell lexer model

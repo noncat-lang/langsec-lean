@@ -30,6 +30,7 @@ public final class Adapter {
         case "escapeText" ->
             out.println("{\"output\": " + jsonString(ProfilePage.escapeText(value)) + "}");
         case "bio" -> out.println("{\"output\": " + jsonString(ProfilePage.bio(value)) + "}");
+        case "avatar" -> out.println("{\"output\": " + jsonString(ProfilePage.avatar(value)) + "}");
         case "status" ->
             out.println("{\"output\": " + jsonString(ProfilePage.status(value)) + "}");
         case "forHtml" ->

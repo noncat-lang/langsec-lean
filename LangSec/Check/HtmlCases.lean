@@ -8,7 +8,7 @@ import LangSec
 lake exe html-cases [--count N] [--seed S]
 ```
 
-Writes test cases for comparing the HTML model with html5lib, an implementation
+Writes test cases for comparing the HTML block (`LangSec/Fmt/Blocks/Html.lean`) with html5lib, an implementation
 of the WHATWG tokenizer, one JSON object per line:
 `{"text": "...", "expect": [token, ...]}` or `"expect": "reject"`.
 
@@ -24,14 +24,20 @@ double- and single-quoted attribute values.
 
 namespace LangSec.Check.HtmlCases
 
-open Lean LangSec LangSec.Html LangSec.DiffTest
+open Lean LangSec LangSec.Html LangSec.DiffTest LangSec.Fmt.Desc
 
 def str (cs : List Char) : Json := Json.str (String.ofList cs)
 
-/-- The model's tokens as JSON: start tags with their attributes, text merged. -/
+/-- Attribute name and value tokens, in pairs. -/
+def attrPairs : List Tok → Option (List Json × List Tok)
+  | ⟨"attrName", a⟩ :: ⟨"attrValue", v⟩ :: rest =>
+    (attrPairs rest).map fun (js, r) => (Json.arr #[str a, str v] :: js, r)
+  | rest => some ([], rest)
+
+/-- The block's tokens as JSON: start tags with their attributes, text merged. -/
 partial def toJson : List Tok → List Json → Option (List Json)
   | [], out => some out.reverse
-  | .text s :: rest, out =>
+  | ⟨"text", s⟩ :: rest, out =>
     match out with
     | j :: out' =>
       match j with
@@ -39,16 +45,14 @@ partial def toJson : List Tok → List Json → Option (List Json)
         toJson rest (Json.arr #["text", Json.str (t ++ String.ofList s)] :: out')
       | _ => toJson rest (Json.arr #["text", str s] :: out)
     | [] => toJson rest [Json.arr #["text", str s]]
-  | .startTag n :: rest, out =>
-    let (attrs, rest') := rest.span (fun | .attr .. => true | _ => false)
-    let attrJ := attrs.filterMap fun | .attr a v => some (Json.arr #[str a, str v]) | _ => none
-    match rest' with
-    | .tagEnd sc :: rest'' =>
-      toJson rest'' (Json.arr #["start", str n, Json.arr attrJ.toArray, Json.bool sc] :: out)
+  | ⟨"startTag", n⟩ :: rest, out =>
+    match attrPairs rest with
+    | some (attrJ, ⟨"tagEnd", sc⟩ :: rest'') =>
+      toJson rest'' (Json.arr #["start", str n, Json.arr attrJ.toArray, Json.bool !sc.isEmpty] :: out)
     | _ => none
-  | .endTag n :: rest, out => toJson rest (Json.arr #["end", str n] :: out)
-  | .comment :: rest, out => toJson rest (Json.arr #["comment"] :: out)
-  | .doctype :: rest, out => toJson rest (Json.arr #["doctype"] :: out)
+  | ⟨"endTag", n⟩ :: rest, out => toJson rest (Json.arr #["end", str n] :: out)
+  | ⟨"comment", _⟩ :: rest, out => toJson rest (Json.arr #["comment"] :: out)
+  | ⟨"doctype", _⟩ :: rest, out => toJson rest (Json.arr #["doctype"] :: out)
   | _ :: _, _ => none
 
 def dropEmpty (js : List Json) : List Json :=
@@ -56,7 +60,7 @@ def dropEmpty (js : List Json) : List Json :=
 
 def mkCase (text : List Char) : Json :=
   let e : Json :=
-    match Html.lex (String.ofList text) with
+    match Core.Lexer.lexList Fmt.Blocks.Html.document.lexer text with
     | .ok toks =>
       match toJson toks [] with
       | some js => Json.arr (dropEmpty js).toArray
@@ -98,7 +102,7 @@ def safeEncoders : List (String × String × LangSec.Encoder.Table) :=
 /-- Every named reference the model covers, in text and in both kinds of attribute values,
 and Spring's escaper applied to every character it escapes. -/
 def refCases : List Json :=
-  (Html.namedRefs.flatMap fun (n, _) =>
+  (Fmt.Blocks.Html.namedRefs.flatMap fun (n, _) =>
     ["<p>&" ++ n ++ ";</p>", "<a title=\"&" ++ n ++ ";\">", "<a title='x&" ++ n ++ ";y'>"].map
       fun d => mkCase d.toList) ++
   (["<p>", "<a title=\""].zip ["</p>", "\">"]).map fun (pre, post) =>
