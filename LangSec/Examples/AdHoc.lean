@@ -167,4 +167,22 @@ def pyCsvOneFieldBare : SiteSpec where
   fmt := Py.csvReader.format
   parts := [.hole Py.csvField, "\r\n"]
 
+/-! ## Without a visible consumer -/
+
+/-- A report file for a third party: `name + ";" + city`, no reader in the code. The
+format is an assumption (fields separated by `;`), stated in the report; the lint hint
+says that a value may hold the separator. -/
+def reportLine : SiteSpec where
+  name := "report line for a third party"
+  fmt := (Py.split ';').format
+  parts := [.hole .raw, ";", .hole .raw]
+  contract := .assumed "fields separated by ';' (no reader in the code)"
+
+/-- The same, without assuming a format: no contract. -/
+def reportLineNoContract : SiteSpec where
+  name := "report line, no contract"
+  fmt := (Py.split ';').format
+  parts := [.hole .raw, ";", .hole .raw]
+  contract := .none "written for a third party; no reader in the code, no format agreed"
+
 end LangSec.Examples.AdHoc

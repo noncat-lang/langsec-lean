@@ -61,6 +61,9 @@ structure Format where
   normalize : List L.Tok → List L.Tok := id
   /-- The kind of a token, for comparing tokens whose content may differ. -/
   shape : L.Tok → String := fun _ => ""
+  /-- Token kinds whose content is read as another language: its name, and whether it
+  is code (then the content may not stay opaque). -/
+  nested : K → Option (String × Bool) := fun _ => none
 
 /-- A format from a context whose token depends on the sub-mode only through its
 identity: the sub-modes are the token kinds, and the input may end where the context

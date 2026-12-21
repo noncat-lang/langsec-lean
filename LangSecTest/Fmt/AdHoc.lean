@@ -36,11 +36,7 @@ def fields (D : Desc) (s : String) : Option (List String) :=
 #guard toks vlsReader "d\\:x:\na\\x0ab\n\n" ==
   some [("header", "d:x"), ("name", "a\nb"), ("group", "")]
 
-def status (s : SiteSpec) : String :=
-  match s.verdict with
-  | .proved _ => "proved"
-  | .counterexample _ => "counterexample"
-  | .notProved _ => "not-proved"
+def status (s : SiteSpec) : String := s.verdict.status
 
 def cxValue (s : SiteSpec) : Option String :=
   match s.verdict with
@@ -78,5 +74,11 @@ def cxMarked (s : SiteSpec) : Bool :=
 #guard status pyCsvOneField == "proved"
 #guard status pyCsvOneFieldBare == "counterexample"
 #guard cxValue pyCsvOneFieldBare == some ""
+
+-- No visible consumer.
+#guard status reportLine == "counterexample"
+#guard reportLine.hints.length == 2
+#guard status reportLineNoContract == "no-contract"
+#guard pyJoinRaw.hints.isEmpty
 
 end LangSecTest.Fmt.AdHoc

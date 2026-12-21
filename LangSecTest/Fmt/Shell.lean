@@ -22,15 +22,12 @@ def shell : Format :=
     attacks := ["x; id #", "x' ; id #", "x$(id)"]
     marker := fun (t : Shell.Tok) => t == .word "id".toList }
 
-def status (s : SiteSpec) : String :=
-  match s.verdict with
-  | .proved _ => "proved"
-  | .counterexample _ => "counterexample"
-  | .notProved _ => "not-proved"
+def status (s : SiteSpec) : String := s.verdict.status
 
 def reason (s : SiteSpec) : String :=
   match s.verdict with
   | .notProved r => r
+  | .noContract r => r
   | _ => ""
 
 def cxValue (s : SiteSpec) : Option String :=
@@ -113,6 +110,6 @@ def noContract : SiteSpec where
 #guard status echoDigitsMaybeEmptyNonEmpty == "proved"
 #guard status echoJoinedNonEmpty == "proved"
 #guard status rawInList == "counterexample"
-#guard status noContract == "not-proved"
+#guard status noContract == "no-contract"
 
 end LangSecTest.Fmt

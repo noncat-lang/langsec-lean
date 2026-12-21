@@ -81,6 +81,9 @@ structure Desc where
   markers : List String := []
   /-- What the consumer's parser makes of the tokens (see `Format.normalize`). -/
   normalize : List Tok → List Tok := id
+  /-- Token kinds whose content is read as another language: the kind, the language,
+  and whether it is code (see `Format.nested`). -/
+  nested : List (String × String × Bool) := []
 
 namespace Desc
 
@@ -324,6 +327,7 @@ def format : Format where
   attacks := D.attacks
   normalize := D.normalize
   shape t := (t : Tok).kind
+  nested k := k.bind fun kind => (D.nested.find? (·.1 == kind)).map (·.2)
 
 /-! ## Texts that cover the description (for tests; not trusted) -/
 

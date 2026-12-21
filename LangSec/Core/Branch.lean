@@ -47,28 +47,41 @@ inductive Codec where
   | table (t : Table)
   /-- The inner codec's output, written again with the outer table. -/
   | comp (inner : Codec) (outer : Table)
+  /-- The codec `k`, seen through an outer layer: the text `k` writes, as the outer
+  layer's reader returns it (each character read back by `outer`). For the inner
+  site of a nested token whose outer guard is not lossless. -/
+  | after (k : Codec) (outer : Codec)
   deriving Repr, DecidableEq
 
 namespace Codec
 
 def id : Codec := .table ⟨[], []⟩
 
+mutual
 def apply : Codec → Char → List Char
   | .table t, c => t.apply c
   | .comp i o, c => o.encode (i.apply c)
+  | .after k o, c => (k.apply c).flatMap o.read
 
 /-- What the lexer is meant to read back for `c`. -/
 def read : Codec → Char → List Char
   | .table t, c => [t.readAs c]
   | .comp i o, c => o.normalize (i.apply c)
+  | .after k o, c => (k.read c).flatMap o.read
+end
 
 /-- The characters that are not written and read back as themselves. -/
 def keys : Codec → List Char
   | .table t => t.entries.map Prod.fst ++ t.subst.map Prod.fst
   | .comp i o => i.keys ++ o.entries.map Prod.fst ++ o.subst.map Prod.fst
+  | .after k o => k.keys ++ o.keys
 
 def encode (k : Codec) (v : List Char) : List Char := v.flatMap k.apply
 def decodeAs (k : Codec) (v : List Char) : List Char := v.flatMap k.read
+
+/-- Every character is read back as itself (checked on the keys; every other
+character is, by `uniform`). -/
+def lossless (k : Codec) : Bool := k.keys.all fun c => k.read c == [c]
 
 theorem table_apply_of_not_mem {t : Table} {c : Char} (h : c ∉ t.entries.map Prod.fst) :
     t.apply c = [c] := by
@@ -84,6 +97,35 @@ theorem uniform : ∀ (k : Codec) {c : Char}, c ∉ k.keys → k.apply c = [c] �
     refine ⟨?_, ?_⟩
     · simp [apply, hi, Table.encode, table_apply_of_not_mem h.1.2]
     · simp [read, hi, Table.normalize, Table.readAs_of_not_mem h.2]
+  | .after k o, c, h => by
+    simp only [keys, List.mem_append, not_or] at h
+    have hk := uniform k h.1
+    have ho := (uniform o h.2).2
+    exact ⟨by simp [apply, hk.1, ho], by simp [read, hk.2, ho]⟩
+
+theorem read_of_lossless {k : Codec} (h : k.lossless = true) (c : Char) : k.read c = [c] := by
+  by_cases hc : c ∈ k.keys
+  · have := List.all_eq_true.mp h c hc
+    simpa using this
+  · exact (uniform k hc).2
+
+theorem decodeAs_of_lossless {k : Codec} (h : k.lossless = true) (v : List Char) :
+    k.decodeAs v = v := by
+  induction v with
+  | nil => rfl
+  | cons c v ih =>
+    simp only [decodeAs, List.flatMap_cons, read_of_lossless h] at ih ⊢
+    rw [ih]
+    rfl
+
+/-- Seen through `o`, `k` writes what `k` writes, read back by `o`. -/
+theorem encode_after (k o : Codec) (v : List Char) :
+    (Codec.after k o).encode v = o.decodeAs (k.encode v) := by
+  induction v with
+  | nil => rfl
+  | cons c v ih =>
+    simp only [encode, decodeAs, List.flatMap_cons, apply, List.flatMap_append] at ih ⊢
+    rw [ih]
 
 end Codec
 
@@ -402,6 +444,93 @@ theorem endsAt_sound {g : Guard} {s0 : C.S} {E : List C.S} (h : g.endsAt C s0 = 
     obtain ⟨Eb, hEb, hsub⟩ := endsAt_branch h b hmem
     obtain ⟨e, he, hrun⟩ := Context.branchCheck_sound hEb v hv hcond
     exact ⟨e, hsub e he, Context.run_of_subRun hrun T f acc⟩
+
+/-! ## Nesting: a guard seen through an outer layer -/
+
+/-- The branch, as an outer layer that reads back each character with `o` sees it. -/
+def _root_.LangSec.Core.Branch.through (o : Codec) (b : Branch) : Branch :=
+  { cond := b.cond, pre := o.decodeAs b.pre, codec := .after b.codec o,
+    post := o.decodeAs b.post }
+
+/-- The guard, as an outer layer that reads back each character with `o` sees it. -/
+def through (o : Codec) (g : Guard) : Guard := .branches (g.bs.map (Branch.through o))
+
+/-- The codec all branches share, if they share one. -/
+def sharedCodec? (g : Guard) : Option Codec :=
+  match g.bs with
+  | [] => none
+  | b :: bs => if bs.all (·.codec == b.codec) then some b.codec else none
+
+/-- How the guard's text is read back, as one codec for all values: the identity if
+every branch is lossless, else the codec all branches share. -/
+def codec? (g : Guard) : Option Codec :=
+  if g.bs.all (·.codec.lossless) then some .id else g.sharedCodec?
+
+theorem branchFor_through (o : Codec) (g : Guard) (v : List Char) :
+    (g.through o).branchFor v = (g.branchFor v).map (Branch.through o) := by
+  simp only [branchFor, through, bs, List.find?_map]
+  rfl
+
+theorem decodeAs_append (o : Codec) (a b : List Char) :
+    o.decodeAs (a ++ b) = o.decodeAs a ++ o.decodeAs b := by
+  simp [Codec.decodeAs]
+
+theorem encode_through (o : Codec) (g : Guard) {v : List Char} (h : (g.branchFor v).isSome) :
+    (g.through o).encode v = o.decodeAs (g.encode v) := by
+  unfold encode
+  rw [branchFor_through]
+  cases hb : g.branchFor v with
+  | none => simp [hb] at h
+  | some b =>
+    simp only [Option.map_some, Branch.encode, Branch.through, decodeAs_append,
+      Codec.encode_after]
+
+theorem accepts_through (o : Codec) (g : Guard) (C : Context L) (v : List Char) :
+    (g.through o).Accepts C v ↔ g.Accepts C v := by
+  simp [Accepts, branchFor_through]
+
+theorem read_of_sharedCodec {g : Guard} {k : Codec} (h : g.sharedCodec? = some k) {v : List Char}
+    (hv : (g.branchFor v).isSome) : g.read v = k.decodeAs v := by
+  unfold read
+  cases hb : g.branchFor v with
+  | none => simp [hb] at hv
+  | some b =>
+    simp only [Branch.read]
+    have hmem : b ∈ g.bs := List.mem_of_find?_eq_some hb
+    unfold sharedCodec? at h
+    split at h
+    · contradiction
+    · rename_i b0 bs hbs
+      split at h
+      · rename_i hall
+        simp only [Option.some.injEq] at h
+        subst h
+        rw [hbs] at hmem
+        rcases List.mem_cons.mp hmem with rfl | hmem
+        · rfl
+        · have := List.all_eq_true.mp hall b hmem
+          simp only [beq_iff_eq] at this
+          rw [this]
+      · contradiction
+
+theorem id_lossless : Codec.id.lossless = true := by decide
+
+/-- The guard reads back what `codec?` reads. -/
+theorem read_of_codec {g : Guard} {k : Codec} (h : g.codec? = some k) {v : List Char}
+    (hv : (g.branchFor v).isSome) : g.read v = k.decodeAs v := by
+  unfold codec? at h
+  split at h
+  · rename_i hall
+    simp only [Option.some.injEq] at h
+    subst h
+    unfold read
+    cases hb : g.branchFor v with
+    | none => simp [hb] at hv
+    | some b =>
+      have hmem : b ∈ g.bs := List.mem_of_find?_eq_some hb
+      have hl := List.all_eq_true.mp hall b hmem
+      simp only [Branch.read, Codec.decodeAs_of_lossless hl, Codec.decodeAs_of_lossless id_lossless]
+  · exact read_of_sharedCodec h hv
 
 end Guard
 

@@ -75,6 +75,7 @@ def Report.toText (r : Report) : String :=
     | "proved" => "PROVED"
     | "counterexample" => "COUNTEREXAMPLE"
     | "not-proved" => "NOT PROVED"
+    | "no-contract" => "NOT PROVED (no contract)"
     | _ => "REJECTED"
   let head := s!"{label}  {r.name}  [{r.decl}]"
   "\n".intercalate (head :: r.details.map ("    " ++ ·))
@@ -168,9 +169,9 @@ def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report
     | .error e => s!"lexer error: {F.errText e}"
   let base : Report :=
     { decl, name := s.name, dialect := F.name, status := "", details := [], fields := [] }
-  let assumed := match s.contract with
+  let assumed := (match s.contract with
     | .assumed why => [s!"assumed consumer: {why}"]
-    | _ => []
+    | _ => []) ++ s.hints.map ("hint: " ++ ·)
   if !forbidden.isEmpty then
     let axs := forbidden.toList.map toString
     { base with
@@ -181,16 +182,21 @@ def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report
     match s.verdict with
     | .proved A =>
       let v := Fmt.SiteSpec.valsFor (fun _ => "<value>".toList) 1 s.tmpl
+      let opaques := (Fmt.holesOf s.plainTmpl).filterMap fun h => match h.role with
+        | .opaque r => some s!"hole {h.idx} is opaque: {r}"
+        | _ => none
+      let nested := s.nests.map fun n => s!"hole {n.hole}: inner site ({n.fmt.name}) proved"
+      let notes := assumed ++ opaques ++ nested
       { base with
         status := "proved"
-        details := s!"tokens (one item per list): {toksText (A.expected (Fmt.guardSem F).read v)}" :: assumed
-        fields := assumed.map fun a => ("note", Json.str a) }
+        details := s!"tokens (one item per list): {toksText (A.expected (Fmt.guardSem F).read v)}" :: notes
+        fields := notes.map fun a => ("note", Json.str a) }
     | .counterexample cx =>
       { base with
         status := "counterexample"
         details := [s!"hole:     {cx.hole}", s!"value:    {repr (str cx.value)}",
           s!"text:     {repr (str cx.text)}", s!"lexes to: {outText cx.outcome}",
-          s!"expected: {toksText cx.intended}"]
+          s!"expected: {toksText cx.intended}"] ++ assumed
         fields := [("hole", Json.num cx.hole), ("value", Json.str (str cx.value)),
           ("query", Json.str (str cx.text)), ("lexesTo", Json.str (outText cx.outcome)),
           ("expected", Json.str (toksText cx.intended))] }
@@ -199,6 +205,16 @@ def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report
         status := "not-proved"
         details := reason :: assumed
         fields := [("reason", Json.str reason)] }
+    | .noContract reason =>
+      { base with
+        status := "no-contract"
+        details := reason :: assumed
+        fields := [("reason", Json.str reason)] }
+    | .innerCounterexample hole detail =>
+      { base with
+        status := "counterexample"
+        details := [s!"inner site of hole {hole}: {detail}"]
+        fields := [("hole", Json.num hole), ("inner", Json.str detail)] }
 
 /-- The kinds of site specifications `check` knows. -/
 inductive Kind where

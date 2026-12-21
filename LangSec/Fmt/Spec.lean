@@ -31,25 +31,42 @@ inductive Part where
   | join (sep : String) (body : List Part) (nonEmpty : Bool := false)
   /-- Items each followed by `sep`: one line per item. -/
   | terminated (sep : String) (body : List Part)
+  /-- Text of another language, built by `body`, written as one value with guard `g`:
+  the token's content is read by `fmt`. -/
+  | nest (fmt : Format) (body : List Part) (g : Guard)
+  /-- A value whose token is passed on to a consumer that is not modelled, with the
+  reason (a visible decision for review). -/
+  | opaque (g : Guard) (reason : String)
 
 instance : Coe String Part := ⟨.lit⟩
 
-/-- A hole: its guard, and its number in the order of the template (from 0). -/
+/-- What a hole is for. -/
+inductive Role where
+  | plain
+  /-- The value is the text of a nested site. -/
+  | nest
+  | opaque (reason : String)
+  deriving Repr, DecidableEq
+
+/-- A hole: its guard, its number in the order of the template (from 0), its role. -/
 structure Hole where
   idx : Nat
   guard : Guard
+  role : Role := .plain
   deriving Repr
 
 mutual
 def Part.toTmpl : Part → Nat → Tmpl Hole → Tmpl Hole × Nat
   | .lit s, n, k => (.lit s.toList k, n)
-  | .hole g, n, k => (.hole ⟨n, g⟩ k, n + 1)
+  | .hole g, n, k => (.hole ⟨n, g, .plain⟩ k, n + 1)
   | .join sep body ne, n, k =>
     let (b, n') := Parts.toTmpl body n .nil
     (.rep true ne sep.toList b k, n')
   | .terminated sep body, n, k =>
     let (b, n') := Parts.toTmpl body n .nil
     (.rep false false sep.toList b k, n')
+  | .nest _ _ g, n, k => (.hole ⟨n, g, .nest⟩ k, n + 1)
+  | .opaque g r, n, k => (.hole ⟨n, g, .opaque r⟩ k, n + 1)
 
 def Parts.toTmpl : List Part → Nat → Tmpl Hole → Tmpl Hole × Nat
   | [], n, k => (k, n)
@@ -59,6 +76,30 @@ def Parts.toTmpl : List Part → Nat → Tmpl Hole → Tmpl Hole × Nat
     let (rest, n2) := Parts.toTmpl ps n1 k
     let (t, _) := p.toTmpl n rest
     (t, n2)
+end
+
+/-- A nested site: the hole's number, the inner format, the inner template. -/
+structure Nested where
+  hole : Nat
+  fmt : Format
+  body : List Part
+
+mutual
+/-- The nested sites, numbered as `toTmpl` numbers the holes. -/
+def Part.nests : Part → Nat → List Nested × Nat
+  | .lit _, n => ([], n)
+  | .hole _, n => ([], n + 1)
+  | .join _ body _, n => Parts.nests body n
+  | .terminated _ body, n => Parts.nests body n
+  | .nest fmt body _, n => ([⟨n, fmt, body⟩], n + 1)
+  | .opaque _ _, n => ([], n + 1)
+
+def Parts.nests : List Part → Nat → List Nested × Nat
+  | [], n => ([], n)
+  | p :: ps, n =>
+    let (a, n1) := p.nests n
+    let (b, n2) := Parts.nests ps n1
+    (a ++ b, n2)
 end
 
 /-- How the consumer model was chosen. -/
@@ -80,6 +121,9 @@ structure SiteSpec where
   /-- The template. -/
   parts : List Part
   contract : Contract := .modelled
+  /-- For the inner site of a nested token: the codec with which the outer layer
+  reads the text back. The consumer sees the text through it. -/
+  through : Option Codec := none
 
 /-- The guards as the analysis sees them. -/
 def guardSem (F : Format) : HoleSem F Hole where
@@ -103,18 +147,122 @@ def holesOf : Tmpl Hole → List Hole
   | .hole h k => h :: holesOf k
   | .rep _ _ _ body k => holesOf body ++ holesOf k
 
+/-! ## A template seen through an outer layer -/
+
+/-- The template as an outer layer that reads back each character with `o` sees it. -/
+def Tmpl.through (o : Codec) : Tmpl Hole → Tmpl Hole
+  | .nil => .nil
+  | .lit cs k => .lit (o.decodeAs cs) (Tmpl.through o k)
+  | .hole h k => .hole { h with guard := h.guard.through o } (Tmpl.through o k)
+  | .rep j ne sep body k => .rep j ne (o.decodeAs sep) (Tmpl.through o body) (Tmpl.through o k)
+
+section Through
+
+variable (F : Format) (o : Codec)
+
+theorem accList_through {p q : Val → Prop} (hpq : ∀ x, p x → q x) :
+    ∀ (ne : Bool) (xs : Val), AccList p ne xs → AccList q ne xs
+  | _, .inil, h => h
+  | _, .icons x rest, ⟨hx, hr⟩ => ⟨hpq x hx, accList_through hpq false rest hr⟩
+  | _, .nil, h => h
+  | _, .str _ _, h => h
+  | _, .rep _ _, h => h
+
+theorem accV_through : ∀ (t : Tmpl Hole) (v : Val),
+    AccV (guardSem F).acc t v → AccV (guardSem F).acc (t.through o) v
+  | .nil, .nil, _ => trivial
+  | .lit _ k, v, h => accV_through k v h
+  | .hole h k, .str x v, ⟨hx, hv⟩ =>
+    ⟨(Guard.accepts_through o h.guard F.C x).mpr hx, accV_through k v hv⟩
+  | .rep _ ne _ body k, .rep items v, ⟨hi, hv⟩ =>
+    ⟨accList_through (fun x hx => accV_through body x hx) ne items hi, accV_through k v hv⟩
+  | .nil, .str _ _, h => h.elim
+  | .nil, .rep _ _, h => h.elim
+  | .nil, .inil, h => h.elim
+  | .nil, .icons _ _, h => h.elim
+  | .hole _ _, .nil, h => h.elim
+  | .hole _ _, .rep _ _, h => h.elim
+  | .hole _ _, .inil, h => h.elim
+  | .hole _ _, .icons _ _, h => h.elim
+  | .rep .., .nil, h => h.elim
+  | .rep .., .str _ _, h => h.elim
+  | .rep .., .inil, h => h.elim
+  | .rep .., .icons _ _, h => h.elim
+
+theorem renderRest_through {f g : Val → List Char} {p : Val → Prop}
+    (hfg : ∀ x, p x → g x = o.decodeAs (f x)) (sep : List Char) :
+    ∀ (xs : Val), AccList p false xs →
+      renderRest g (o.decodeAs sep) xs = o.decodeAs (renderRest f sep xs)
+  | .icons x rest, ⟨hx, hr⟩ => by
+    simp only [renderRest, Guard.decodeAs_append, hfg x hx, renderRest_through hfg sep rest hr]
+  | .inil, _ => rfl
+  | .nil, h => h.elim
+  | .str _ _, h => h.elim
+  | .rep _ _, h => h.elim
+
+/-- Seen through `o`, the template writes the text it writes, read back by `o`. -/
+theorem render_through : ∀ (t : Tmpl Hole) (v : Val), AccV (guardSem F).acc t v →
+    render (guardSem F).enc (t.through o) v = o.decodeAs (render (guardSem F).enc t v)
+  | .nil, .nil, _ => rfl
+  | .lit cs k, v, h => by
+    simp only [Tmpl.through, render, Guard.decodeAs_append, render_through k v h]
+  | .hole hh k, .str x v, ⟨hx, hv⟩ => by
+    simp only [Tmpl.through, render, Guard.decodeAs_append, render_through k v hv]
+    show (hh.guard.through o).encode x ++ _ = _
+    rw [Guard.encode_through o hh.guard hx.2]
+    rfl
+  | .rep j ne sep body k, .rep items v, ⟨hi, hv⟩ => by
+    simp only [Tmpl.through, render, Guard.decodeAs_append, render_through k v hv]
+    congr 1
+    cases items with
+    | icons x rest =>
+      obtain ⟨hx, hr⟩ := hi
+      simp only [renderList, Guard.decodeAs_append, render_through body x hx,
+        renderRest_through o (fun y hy => render_through body y hy) sep rest hr]
+      cases j <;> rfl
+    | inil => rfl
+    | nil => exact hi.elim
+    | str _ _ => exact hi.elim
+    | rep _ _ => exact hi.elim
+  | .nil, .str _ _, h => h.elim
+  | .nil, .rep _ _, h => h.elim
+  | .nil, .inil, h => h.elim
+  | .nil, .icons _ _, h => h.elim
+  | .hole _ _, .nil, h => h.elim
+  | .hole _ _, .rep _ _, h => h.elim
+  | .hole _ _, .inil, h => h.elim
+  | .hole _ _, .icons _ _, h => h.elim
+  | .rep .., .nil, h => h.elim
+  | .rep .., .str _ _, h => h.elim
+  | .rep .., .inil, h => h.elim
+  | .rep .., .icons _ _, h => h.elim
+
+end Through
+
 namespace SiteSpec
 
 variable (s : SiteSpec)
 
-def tmpl : Tmpl Hole := (Parts.toTmpl s.parts 0 .nil).1
+/-- The template as the program writes it. -/
+def plainTmpl : Tmpl Hole := (Parts.toTmpl s.parts 0 .nil).1
+
+/-- The template as the consumer sees it. -/
+def tmpl : Tmpl Hole :=
+  match s.through with
+  | none => s.plainTmpl
+  | some o => s.plainTmpl.through o
 
 def holeCount : Nat := (Parts.toTmpl s.parts 0 .nil).2
 
-/-- The holes' guards, by hole number. -/
-def guards : List Guard := (holesOf s.tmpl).map (·.guard)
+/-- The holes' guards, by hole number, as the program applies them. -/
+def guards : List Guard := (holesOf s.plainTmpl).map (·.guard)
+
+def nests : List Nested := (Parts.nests s.parts 0).1
 
 def render (v : Val) : List Char := Fmt.render (guardSem s.fmt).enc s.tmpl v
+
+/-- The text the program writes. -/
+def plainText (v : Val) : List Char := Fmt.render (guardSem s.fmt).enc s.plainTmpl v
 
 /-- Values the guards let through. -/
 def Accepted (v : Val) : Prop := AccV (guardSem s.fmt).acc s.tmpl v
@@ -183,6 +331,36 @@ inductive Verdict (F : Format) where
   | proved (A : Analysis F Hole)
   | counterexample (cx : Counterexample F)
   | notProved (reason : String)
+  /-- What a token's content means is not known: no model of its consumer. -/
+  | noContract (reason : String)
+  /-- The inner site of a nested hole has a counterexample. -/
+  | innerCounterexample (hole : Nat) (detail : String)
+
+/-- A verdict, without its format. -/
+inductive Outcome where
+  | proved
+  | counterexample (detail : String)
+  | notProved (reason : String)
+  | noContract (reason : String)
+
+/-- The kind of token each hole's value ends up in, from the skeleton. -/
+def Skel.firstClose {F : Format} : Skel F Hole → Option F.K
+  | .ret => none
+  | .toks _ k => Skel.firstClose k
+  | .close s _ _ _ _ => some (F.key s)
+  | .take _ _ => none
+  | .rep _ b0 _ _ kE _ => Skel.firstClose b0 <|> Skel.firstClose kE
+  | .fin (.close s _ _ _) => some (F.key s)
+  | .fin (.toks _) => none
+
+def Skel.holeKeys {F : Format} : Skel F Hole → List (Hole × F.K)
+  | .ret => []
+  | .toks _ k => Skel.holeKeys k
+  | .close _ _ _ _ k => Skel.holeKeys k
+  | .take h k => ((Skel.firstClose k).map fun key => (h, key)).toList ++ Skel.holeKeys k
+  | .rep _ b0 _ bL kE kN =>
+    Skel.holeKeys b0 ++ Skel.holeKeys bL ++ Skel.holeKeys kE ++ Skel.holeKeys kN
+  | .fin _ => []
 
 def describe : AErr s.fmt Hole → String
   | .lex e => s!"the constant text cannot be lexed: {s.fmt.errText e}"
@@ -275,36 +453,161 @@ def ambiguousRep (A : Analysis s.fmt Hole) : Option Nat :=
     let ne := flags.getD r false
     (!ne && len 0 == len 1) || len 1 == len 2
 
+def describeCx {F : Format} (cx : Counterexample F) : String :=
+  let toks (ts : List F.L.Tok) := if ts.isEmpty then "(no tokens)" else " ".intercalate (ts.map F.tokText)
+  let out := match cx.outcome with
+    | .ok ts => toks ts
+    | .error e => s!"lexer error: {F.errText e}"
+  s!"hole {cx.hole}, value {repr (String.ofList cx.value)}: text {repr (String.ofList cx.text)} lexes to {out}, expected {toks cx.intended}"
+
+/-- The verdict's status, as `lake exe check` reports it. -/
+def Verdict.status {F : Format} : Verdict F → String
+  | .proved _ => "proved"
+  | .counterexample _ | .innerCounterexample .. => "counterexample"
+  | .notProved _ => "not-proved"
+  | .noContract _ => "no-contract"
+
+def Verdict.outcome {F : Format} : Verdict F → Outcome
+  | .proved _ => .proved
+  | .counterexample cx => .counterexample (describeCx cx)
+  | .notProved r => .notProved r
+  | .noContract r => .noContract r
+  | .innerCounterexample i d => .counterexample s!"inner site of hole {i}: {d}"
+
+/-- Why a site whose template is safe is still not proved. -/
+inductive Problem where
+  | notProved (reason : String)
+  | noContract (reason : String)
+  | innerCx (hole : Nat) (detail : String)
+
+/-- The inner site of a nested hole: the body, seen through the outer guard's codec. -/
+def innerSite (n : Nested) (k : Codec) : SiteSpec :=
+  { name := s!"{s.name}, inner site of hole {n.hole}", fmt := n.fmt, parts := n.body,
+    through := some k }
+
+/-- The checks after the analysis: declared inner languages and nested sites. -/
+def problem (A : Analysis s.fmt Hole) (inner : SiteSpec → Outcome) : Option Problem :=
+  let roles := (Skel.holeKeys A.skel).findSome? fun (h, key) =>
+    match s.fmt.nested key, h.role with
+    | some (lang, _), .plain => some (Problem.noContract
+        s!"hole {h.idx}: the content of this token is read as {lang}; model the inner site (Part.nest) or mark the value opaque with a reason")
+    | some (lang, true), .opaque _ => some (Problem.notProved
+        s!"hole {h.idx}: the content of this token is {lang} code; it may not stay opaque")
+    | _, _ => none
+  let nested := s.nests.findSome? fun n =>
+    match (s.guards[n.hole]?).bind Guard.codec? with
+    | none => some (Problem.notProved
+        s!"hole {n.hole}: the guard's branches read the text back differently; a nested site needs one codec for all branches")
+    | some k =>
+      match inner (s.innerSite n k) with
+      | .proved => none
+      | .counterexample d => some (.innerCx n.hole d)
+      | .notProved r => some (.notProved s!"inner site of hole {n.hole}: {r}")
+      | .noContract r => some (.noContract s!"inner site of hole {n.hole}: {r}")
+  roles <|> nested
+
+end SiteSpec
+
+/-- The verdict, with a bound on the depth of nesting. -/
+def SiteSpec.verdictN : Nat → (s : SiteSpec) → Verdict s.fmt
+  | 0, _ => .notProved "nested too deep (more than 16 levels)"
+  | n + 1, s =>
+    match s.contract with
+    | .none why => .noContract why
+    | _ =>
+      match analyze (guardSem s.fmt) s.tmpl with
+      | .ok A =>
+        match s.ambiguousRep A with
+        | some r => .notProved s!"repetition {r}: the number of items is not visible in the tokens (an empty list may read like a list of one empty item); declare the list non-empty or reject empty items"
+        | none =>
+          match s.problem A (fun i => (SiteSpec.verdictN n i).outcome) with
+          | none => .proved A
+          | some (.notProved r) => .notProved r
+          | some (.noContract r) => .noContract r
+          | some (.innerCx i d) => .innerCounterexample i d
+      | .error e =>
+        match s.search with
+        | some cx => .counterexample cx
+        | none => .notProved (s.describe e)
+
+namespace SiteSpec
+
+variable (s : SiteSpec)
+
 /-- The verdict on a site. -/
-def verdict : Verdict s.fmt :=
+def verdict : Verdict s.fmt := s.verdictN 16
+
+/-- The constant text of a template. -/
+def litChars : Tmpl Hole → List Char
+  | .nil => []
+  | .lit cs k => cs ++ litChars k
+  | .hole _ k => litChars k
+  | .rep _ _ sep body k => sep ++ litChars body ++ litChars k
+
+/-- Lint hints for a site whose consumer is not modelled (`contract` is `assumed` or
+`none`): characters of the constant text, probably separators, that a value may
+contain as well. A hint, never a proof. -/
+def hints : List String :=
   match s.contract with
-  | .none why => .notProved s!"no contract: {why}"
+  | .modelled => []
   | _ =>
-    match analyze (guardSem s.fmt) s.tmpl with
-    | .ok A =>
-      match s.ambiguousRep A with
-      | some r => .notProved s!"repetition {r}: the number of items is not visible in the tokens (an empty list may read like a list of one empty item); declare the list non-empty or reject empty items"
-      | none => .proved A
-    | .error e =>
-      match s.search with
-      | some cx => .counterexample cx
-      | none => .notProved (s.describe e)
+    let seps := (litChars s.plainTmpl).eraseDups.filter fun c => !c.isAlphanum
+    (holesOf s.plainTmpl).flatMap fun h =>
+      (seps.filter fun c => (h.guard.branchFor ['a', c, 'a']).isSome || (h.guard.branchFor [c]).isSome).map
+        fun c => s!"hole {h.idx}: the value may contain {repr c}, which also occurs in the constant text (a separator?)"
+
+theorem verdictN_proved {n : Nat} {A : Analysis s.fmt Hole} (h : s.verdictN n = .proved A) :
+    analyze (guardSem s.fmt) s.tmpl = .ok A := by
+  cases n with
+  | zero => simp [verdictN] at h
+  | succ n =>
+    simp only [verdictN] at h
+    split at h
+    · contradiction
+    · split at h
+      · rename_i A' hA
+        split at h
+        · contradiction
+        · split at h
+          · simp only [Verdict.proved.injEq] at h
+            subst h
+            exact hA
+          all_goals contradiction
+      · split at h <;> contradiction
 
 /-- **A `proved` verdict means (R)**: for all values the guards let through, the text
 lexes to the skeleton filled with the values (as read back). -/
 theorem verdict_sound {A : Analysis s.fmt Hole} (h : s.verdict = .proved A) {v : Val}
-    (hv : s.Accepted v) : s.lexOf v = .ok (A.expected (guardSem s.fmt).read v) := by
-  unfold verdict at h
-  split at h
-  · contradiction
-  · split at h
-    · rename_i A' hA
-      split at h
-      · contradiction
-      · simp only [Verdict.proved.injEq] at h
-        subst h
-        exact analyze_sound (guardSem s.fmt) hA hv
-    · split at h <;> contradiction
+    (hv : s.Accepted v) : s.lexOf v = .ok (A.expected (guardSem s.fmt).read v) :=
+  analyze_sound (guardSem s.fmt) (s.verdictN_proved h) hv
+
+/-- **(R) for the inner site of a nested token.** If the inner site, seen through the
+codec `k` of the outer guard, is proved, then for all inner values the guards let
+through, the text the program writes, as the outer layer reads it back, lexes to the
+inner skeleton filled with the values. -/
+theorem through_sound {k : Codec} (hk : s.through = some k) {A : Analysis s.fmt Hole}
+    (h : s.verdict = .proved A) {v : Val} (hv : AccV (guardSem s.fmt).acc s.plainTmpl v) :
+    lexList s.fmt.L (k.decodeAs (s.plainText v)) = .ok (A.expected (guardSem s.fmt).read v) := by
+  have ht : s.tmpl = s.plainTmpl.through k := by simp [tmpl, hk]
+  have hacc : s.Accepted v := by
+    unfold Accepted
+    rw [ht]
+    exact accV_through s.fmt k _ v hv
+  have := s.verdict_sound h hacc
+  unfold lexOf render at this
+  rw [ht, render_through s.fmt k _ v hv] at this
+  exact this
+
+/-- **Nesting.** The outer site's token holds what the outer guard `g` reads back for the
+inner text (`verdict_sound` of the outer site). If all branches of `g` share the codec
+`k`, that is the inner text read back by `k`, and the inner consumer lexes it as the
+inner site's skeleton (`through_sound`). -/
+theorem nest_sound {g : Guard} {k : Codec} (hg : g.codec? = some k) (hk : s.through = some k)
+    {A : Analysis s.fmt Hole} (h : s.verdict = .proved A) {v : Val}
+    (hv : AccV (guardSem s.fmt).acc s.plainTmpl v) (hacc : (g.branchFor (s.plainText v)).isSome) :
+    lexList s.fmt.L (g.read (s.plainText v)) = .ok (A.expected (guardSem s.fmt).read v) := by
+  rw [Guard.read_of_codec hg hacc]
+  exact s.through_sound hk h hv
 
 end SiteSpec
 
