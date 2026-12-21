@@ -22,6 +22,8 @@ inductive SAct (σ : Type) where
   | go (toks : List Tok) (out : Out) (next : σ)
   | close (next : σ)
   | emit (kind : Option String) (toks : List Tok) (next : σ)
+  | push (toks : List Tok) (out : Out) (ret next : σ)
+  | pop (toks : List Tok) (out : Out) (onEmpty : SAct σ)
   | fail (msg : String)
 
 structure SState (σ : Type) where
@@ -44,6 +46,8 @@ def SAct.toAct (ix : Std.HashMap σ Nat) (n : Nat) : SAct σ → Act
   | .go toks out next => .go toks out (ix.getD next n)
   | .close next => .close (ix.getD next n)
   | .emit k toks next => .emit k toks (ix.getD next n)
+  | .push toks out ret next => .push toks out (ix.getD ret n) (ix.getD next n)
+  | .pop toks out e => .pop toks out (e.toAct ix n)
   | .fail msg => .fail msg
 
 def SState.toState (ix : Std.HashMap σ Nat) (n : Nat) (s : SState σ) : StateD where

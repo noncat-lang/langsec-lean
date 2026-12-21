@@ -106,7 +106,12 @@ def numberTexts : List String :=
 /-- Suffixes for comment cases. -/
 def commentPrefixes : List String :=
   [" --", " -- ", "--", "-- ", "#", " #", "/*", " /*", "/**/", "/* */", "/*/", "/* /* */ */",
-   "/* /* */", "/*! 2 */", "/*+ x */", "-- \n", "--\t", "--\n", "\n", " ", "-", "-/**/-"]
+   "/* /* */", "/*! 2 */", "/*+ x */", "-- \n", "--\t", "--\n", "\n", " ", "-", "-/**/-"] ++
+  -- Nesting deeper than a fixed bound would allow: balanced, and one `*/` short.
+  [12, 40].flatMap fun k =>
+    let o := String.join (List.replicate k "/*")
+    [o ++ " x " ++ String.join (List.replicate k "*/"),
+     o ++ " x " ++ String.join (List.replicate (k - 1) "*/")]
 
 /-- The encoders the package proves safe, with dialect and quote. -/
 def safeEncoders : List (Dialect × Char × Table) :=

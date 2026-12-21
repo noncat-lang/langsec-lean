@@ -11,10 +11,14 @@ checks each against the real consumer or encoder:
   py.splitlines     text.splitlines()
   py.csv            csv.reader(io.StringIO(text, newline=""))
   java.split,       text.split(",") in Java (compiled from scripts/BlockSplit.java)
+  json              json.loads(text) (the tokens of the value, keys in order) and
+                    JSON.parse(text) in Node (scripts/BlockJson.js: accepted, same value)
   py.csvfield       csv.writer(...).writerow([v, v]) (QUOTE_MINIMAL)
   py.csvonlyfield   csv.writer(...).writerow([v])
   py.shlex          shlex.quote(v)
   coreutils.ls-b    `ls -b` on a directory with a file named v
+  py.json.dumps     json.dumps(v, ensure_ascii=False)
+  js.stringify      JSON.stringify(v) in Node
 
 A case the model rejects is only counted. Exit status 1 if any case differs.
 """
@@ -41,6 +45,59 @@ def py_csv_tokens(text):
         out += [["field", f] for f in row]
         out.append(["eor", ""])
     return out
+
+
+def json_tokens(v):
+    """The block's tokens for a value json.loads returned (objects as ("obj", pairs))."""
+    if isinstance(v, tuple):
+        out = [["op", "{"]]
+        for i, (k, x) in enumerate(v[1]):
+            if i:
+                out.append(["op", ","])
+            out += [["str", k], ["op", ":"]] + json_tokens(x)
+        return out + [["op", "}"]]
+    if isinstance(v, list):
+        out = [["op", "["]]
+        for i, x in enumerate(v):
+            if i:
+                out.append(["op", ","])
+            out += json_tokens(x)
+        return out + [["op", "]"]]
+    if isinstance(v, str):
+        return [["str", v]]
+    if v is True or v is False or v is None:
+        return [["lit", json.dumps(v)]]
+    return [["num", v]]
+
+
+def py_json(text):
+    return json.loads(text, object_pairs_hook=lambda ps: ("obj", ps))
+
+
+def with_numbers(expect):
+    """The block's tokens, with each number literal read by Python's parser."""
+    return [[k, json.loads(t)] if k == "num" else [k, t] for k, t in expect]
+
+
+def plain(v):
+    """A parsed value with dicts as dicts and numbers as floats (inf as JSON's null)."""
+    if isinstance(v, tuple):
+        return {k: plain(x) for k, x in v[1]}
+    if isinstance(v, dict):
+        return {k: plain(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [plain(x) for x in v]
+    if isinstance(v, bool) or v is None or isinstance(v, str):
+        return v
+    f = float(v)
+    return None if f in (float("inf"), float("-inf")) else f
+
+
+def node(requests):
+    r = subprocess.run(["node", os.path.join(HERE, "BlockJson.js")],
+                       input="".join(json.dumps(q) + "\n" for q in requests).encode(),
+                       capture_output=True, check=True)
+    return [json.loads(l) for l in r.stdout.decode().split("\n") if l]
 
 
 def wc_l(text):
@@ -86,6 +143,7 @@ def main():
     counted = {}
     rejected = {}
     java_cases = []
+    node_cases = []
 
     def fail(c, got):
         nonlocal failures
@@ -128,6 +186,14 @@ def main():
                     fail(c, real)
             elif b == "java.split,":
                 java_cases.append(c)
+            elif b == "json":
+                try:
+                    real = json_tokens(py_json(t))
+                except (ValueError, RecursionError) as x:
+                    real = f"error: {x}"
+                if real != with_numbers(e):
+                    fail(c, real)
+                node_cases.append(c)
             else:
                 fail(c, "unknown block")
         else:
@@ -147,6 +213,11 @@ def main():
             elif k == "py.shlex":
                 if shlex.quote(v) != e:
                     fail(c, shlex.quote(v))
+            elif k == "py.json.dumps":
+                if json.dumps(v, ensure_ascii=False) != e:
+                    fail(c, json.dumps(v, ensure_ascii=False))
+            elif k == "js.stringify":
+                node_cases.append(c)
             elif k == "coreutils.ls-b":
                 if "/" in v or v in ("", ".", "..") or any(ord(ch) > 127 for ch in v):
                     counted[k] -= 1
@@ -163,6 +234,18 @@ def main():
         for c, real in zip(java_cases, results):
             if real != fields(c["expect"]):
                 fail(c, real)
+
+    if node_cases:
+        answers = node([c["text"] if "block" in c else {"stringify": c["value"]}
+                        for c in node_cases])
+        for c, a in zip(node_cases, answers):
+            if "block" in c:
+                if not a["ok"]:
+                    fail(c, "JSON.parse rejects it")
+                elif plain(json.loads(a["v"])) != plain(py_json(c["text"])):
+                    fail(c, a["v"])
+            elif a["s"] != c["expect"]:
+                fail(c, a["s"])
 
     for k in sorted(counted):
         print(f"{k}: {counted[k]} cases, {rejected.get(k, 0)} rejected by the model")

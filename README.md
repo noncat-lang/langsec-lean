@@ -19,9 +19,10 @@ Status (design version 2, see `docs/design.md` §14):
   validators and guarded alternatives; `SiteSpec.verdict_sound` proves that a
   `proved` verdict means the statement above;
 - building blocks (`LangSec/Fmt/Blocks*.lean`): PostgreSQL and MySQL, `sh -c`
-  command lines, HTML, coreutils lines and NUL records, Python `split`,
-  `splitlines` and `csv.reader`, Java `split`, with the encoders of the same
-  runtimes and libraries;
+  command lines, HTML, JSON (`json.loads`, `JSON.parse`), coreutils lines and NUL
+  records, Python `split`, `splitlines` and `csv.reader`, Java `split`, with the
+  encoders of the same runtimes and libraries. A block is a pushdown automaton:
+  nested comments and JSON nest to any depth;
 - `lake exe check`, `lake exe difftest` (encoders, validators and consumers),
   `lake exe axiom-audit`, and the case generators for the CI comparisons;
 - the agent skill `.claude/skills/verify-injection/`, demos in Python, Java and
@@ -95,7 +96,8 @@ or `REJECTED` (its proofs use `sorry` or a non-standard axiom). The exit code is
 only if every site is proved. Examples of every verdict:
 
 ```sh
-lake exe check LangSec.Examples.Specs LangSec.Examples.ShellSpecs LangSec.Examples.HtmlSpecs
+lake exe check LangSec.Examples.Specs LangSec.Examples.ShellSpecs LangSec.Examples.HtmlSpecs \
+  LangSec.Examples.JsonSpecs
 lake exe check LangSec.Examples.AdHoc   # ls | wc -l, vls, CSV with join/split, no contract
 ```
 
@@ -109,7 +111,8 @@ language) and `.opaque guard "reason"`. Guards: `.table t` (a replacement table;
 characters it replaces rather than escapes go in `subst`), `.regex r` (a
 validator), `.branches [...]` (an encoder that chooses the spelling by the value,
 such as CSV quoting or `shlex.quote`), `.raw`. A consumer that matches no
-building block is written as a `Fmt.Desc.Desc`, a small state machine; see
+building block is written as a `Fmt.Desc.Desc`, a small state machine with a
+stack for nesting; see
 `vlsReader` in `LangSec/Examples/AdHoc.lean`. The skill
 (`.claude/skills/verify-injection/SKILL.md`) has the catalogue of blocks and
 ready-made guards.
@@ -138,8 +141,8 @@ way (`lake exe difftest --consumer Module Decl -- command`, answers
 
 The proofs are about the building blocks, so CI compares each with what it models:
 
-- `scripts/test-blocks.sh`: the coreutils, Python and Java blocks against
-  Python, Java, `wc -l` and `ls` (`lake exe block-cases`);
+- `scripts/test-blocks.sh`: the coreutils, Python, Java and JSON blocks against
+  Python, Java, Node, `wc -l` and `ls` (`lake exe block-cases`);
 - `scripts/test-shells.sh`: the shell block against dash and bash;
 - `scripts/test-html.sh`: the HTML block against html5lib (`pip install html5lib`);
 - `scripts/test-databases.sh`: the SQL blocks against PostgreSQL and MySQL (below);

@@ -1,5 +1,6 @@
 import LangSec.Fmt.Template
 import Std.Data.HashSet
+import Std.Data.HashMap
 
 /-!
 # Format descriptions
@@ -17,6 +18,9 @@ from it and proves their obligations once, for every description.
 * `Act.close next`: emit the open token (none if the state has no kind), and handle the
   character again in `next` with empty content. Handling it again must not close once
   more.
+* `Act.push toks out ret next`: like `go`, and push the state `ret` on the stack.
+* `Act.pop toks out onEmpty`: like `go`, to the state popped from the stack; with an
+  empty stack, `onEmpty` instead.
 * `Act.fail msg`: the consumer rejects the input.
 * At the end of the input, a state closes its token and emits fixed tokens
   (`EndAct.close`), drops its content and emits fixed tokens (`EndAct.drop`), or
@@ -27,9 +31,15 @@ action (for the characters no rule names) is `go [] .keep s'` with the same defa
 in `s'`: those characters are plain content there. The token kinds are the states'
 kinds: states with the same kind emit the same token for the same content.
 
-The description has no stack: the lexers are finite-state transducers. The token
-sequence is what the consumer's parser gets; the parser itself is not modelled (it is
-a function of the tokens, so equal tokens give equal parse trees).
+The stack makes a description a deterministic pushdown transducer: nested comments,
+brackets, JSON. It holds return states. It is the context's *frame*: a value cannot
+change it (inside a token only `go` without tokens runs), so the proofs about holes
+hold for any stack. The input may end only with an empty stack.
+
+The token sequence is what the consumer's parser gets; the parser itself is not
+modelled (it is a function of the tokens, so equal tokens give equal parse trees). With
+the stack, a description can also check the parser's grammar, so that it rejects what
+the consumer rejects.
 -/
 
 namespace LangSec.Fmt.Desc
@@ -53,6 +63,8 @@ inductive Out where
   /-- The escape ends with this character (which is dropped): the description's
   decoder number `dec` turns the buffer into text, or rejects it. The buffer is emptied. -/
   | flush (dec : Nat)
+  /-- Like `flush`, but the character is the last one of the escape (`\u0041`). -/
+  | flushWith (dec : Nat)
   deriving Repr, DecidableEq
 
 inductive Act where
@@ -61,6 +73,10 @@ inductive Act where
   /-- Like `close`, but the content becomes a token of kind `kind` (none: dropped), and
   the fixed tokens `toks` follow it. A value cannot leave its token this way. -/
   | emit (kind : Option String) (toks : List Tok) (next : Nat)
+  /-- Like `go`, and push `ret`. -/
+  | push (toks : List Tok) (out : Out) (ret next : Nat)
+  /-- Like `go`, to the state popped from the stack; `onEmpty` if the stack is empty. -/
+  | pop (toks : List Tok) (out : Out) (onEmpty : Act)
   | fail (msg : String)
   deriving Repr, DecidableEq
 
@@ -121,12 +137,15 @@ structure Mode where
   acc : List Char
   /-- The escape sequence being read, reversed. -/
   buf : List Char := []
+  /-- The stack of return states, top first. -/
+  stk : List Nat := []
   deriving Repr, DecidableEq
 
 inductive Err where
   | unexpected (c : Char) (state msg : String)
   | atEnd (state msg : String)
   | twoCloses (state : String)
+  | unclosed (state : String)
   deriving Repr, DecidableEq
 
 def tokOf (q : Nat) (acc : List Char) : List Tok :=
@@ -143,25 +162,39 @@ def outStep : Out → Char → List Char → Option (List Char × List Char)
   | .prefixed cs, c, b => some (c :: cs.reverse, b)
   | .buffer max, c, b => if b.length < max then some ([], c :: b) else none
   | .flush dec, _, b => ((D.decoders.getD dec fun _ => none) b.reverse).map fun t => (t.reverse, [])
+  | .flushWith dec, c, b =>
+    ((D.decoders.getD dec fun _ => none) (c :: b).reverse).map fun t => (t.reverse, [])
 
-def step1 (m : Mode) (c : Char) : Except Err (List Tok × Mode) :=
-  match D.act m.q c with
-  | .go toks out next =>
-    match D.outStep out c m.buf with
-    | some (δ, b) => .ok (toks.reverse, ⟨next, δ ++ m.acc, b⟩)
-    | none => .error (.unexpected c (D.st m.q).name "an escape sequence the model does not cover")
+/-- Go on with `out` to `next` and stack `stk`, emitting `toks`. -/
+def goTo (m : Mode) (c : Char) (toks : List Tok) (out : Out) (next : Nat) (stk : List Nat) :
+    Except Err (List Tok × Mode) :=
+  match D.outStep out c m.buf with
+  | some (δ, b) => .ok (toks.reverse, ⟨next, δ ++ m.acc, b, stk⟩)
+  | none => .error (.unexpected c (D.st m.q).name "an escape sequence the model does not cover")
+
+/-- One action that does not close the open token. -/
+def exec (m : Mode) (c : Char) : Act → Except Err (List Tok × Mode)
+  | .go toks out next => D.goTo m c toks out next m.stk
+  | .push toks out ret next => D.goTo m c toks out next (ret :: m.stk)
+  | .pop toks out onEmpty =>
+    match m.stk with
+    | q :: rest => D.goTo m c toks out q rest
+    | [] => exec m c onEmpty
   | .close _ | .emit .. => .error (.twoCloses (D.st m.q).name)
   | .fail msg => .error (.unexpected c (D.st m.q).name msg)
 
+def step1 (m : Mode) (c : Char) : Except Err (List Tok × Mode) := D.exec m c (D.act m.q c)
+
 def step (m : Mode) (c : Char) : Except Err (List Tok × Mode) :=
   match D.act m.q c with
-  | .close next => emitThen (D.tokOf m.q m.acc) (D.step1 ⟨next, [], []⟩ c)
+  | .close next => emitThen (D.tokOf m.q m.acc) (D.step1 ⟨next, [], [], m.stk⟩ c)
   | .emit k toks next =>
     emitThen (toks.reverse ++ (k.map fun k => [⟨k, m.acc.reverse⟩]).getD [])
-      (D.step1 ⟨next, [], []⟩ c)
+      (D.step1 ⟨next, [], [], m.stk⟩ c)
   | _ => D.step1 m c
 
 def finish (m : Mode) : Except Err (List Tok) :=
+  if !m.stk.isEmpty then .error (.unclosed (D.st m.q).name) else
   match (D.st m.q).atEnd with
   | .close toks => .ok (toks.reverse ++ D.tokOf m.q m.acc)
   | .drop toks => .ok toks.reverse
@@ -172,7 +205,7 @@ def lexer : Lexer where
   Mode := Mode
   Err := Err
   tokEq := inferInstance
-  init := ⟨D.init, [], []⟩
+  init := ⟨D.init, [], [], []⟩
   step := D.step
   finish := D.finish
 
@@ -186,13 +219,13 @@ def sub (s : S) (c : Char) : Option (S × List Char) :=
   | .go [] out next => (D.outStep out c s.2).map fun (δ, b) => ((next, b), δ)
   | _ => none
 
-def leave (s : S) (c : Char) : Option (Leave D.lexer Unit) :=
+def leave (s : S) (c : Char) : Option (Leave D.lexer (List Nat)) :=
   match D.act s.1 c with
   | .close next =>
     match D.act next c with
     | .close _ | .emit .. => none
     | _ =>
-      if (D.st s.1).kind.isSome then some (.reprocess fun _ => (⟨next, [], []⟩ : Mode))
+      if (D.st s.1).kind.isSome then some (.reprocess fun f => (⟨next, [], [], f⟩ : Mode))
       else none
   | _ => none
 
@@ -248,14 +281,14 @@ theorem tokOf_some {s : Nat} (h : (D.st s).kind.isSome = true) (acc : List Char)
 def context : Context D.lexer where
   S := S
   sEq := inferInstance
-  F := Unit
-  toMode s _ acc := (⟨s.1, acc, s.2⟩ : Mode)
+  F := List Nat
+  toMode s f acc := (⟨s.1, acc, s.2, f⟩ : Mode)
   tok s _ acc := D.tok s.1 acc
   sub := D.sub
   sub_ok {s c s' δ} h _ acc := by
-    show D.step ⟨s.1, acc, s.2⟩ c = _
+    show D.step ⟨s.1, acc, s.2, _⟩ c = _
     unfold sub at h
-    unfold step step1
+    unfold step step1 exec goTo
     split at h
     · rename_i out next ha
       cases ho : D.outStep out c s.2 with
@@ -276,7 +309,7 @@ def context : Context D.lexer where
       · contradiction
       · split at h <;> simp at h
     · contradiction
-  leave_reprocess {s c k} h _ acc := by
+  leave_reprocess {s c k} h f acc := by
     unfold leave at h
     split at h
     · rename_i next ha
@@ -288,8 +321,8 @@ def context : Context D.lexer where
         · rename_i hk
           simp only [Option.some.injEq] at h
           cases h
-          show D.step ⟨s.1, acc, s.2⟩ c = emitThen [D.tok s.1 acc.reverse] (D.step ⟨next, [], []⟩ c)
-          have h2 : D.step ⟨next, [], []⟩ c = D.step1 ⟨next, [], []⟩ c := by
+          show D.step ⟨s.1, acc, s.2, f⟩ c = emitThen [D.tok s.1 acc.reverse] (D.step ⟨next, [], [], f⟩ c)
+          have h2 : D.step ⟨next, [], [], f⟩ c = D.step1 ⟨next, [], [], f⟩ c := by
             unfold step
             split
             · rename_i n' hc
@@ -302,22 +335,17 @@ def context : Context D.lexer where
           simp only [ha]
         · contradiction
     · contradiction
-  final s := D.final s.1
-  final_ok {s} h _ acc := by
-    show D.finish ⟨s.1, acc, s.2⟩ = _
-    unfold final at h
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    unfold finish
-    simp only [h.2, List.reverse_nil, List.nil_append]
-    rw [D.tokOf_some h.1 acc]
-    rfl
-  recognize m := if D.holeCtx m.q then .ok ((m.q, m.buf), (), m.acc)
+  -- The input may end only with an empty stack, which a context cannot promise for every
+  -- frame; the format's `finalF` says it per frame.
+  final _ := false
+  final_ok h := by simp at h
+  recognize m := if D.holeCtx m.q then .ok ((m.q, m.buf), m.stk, m.acc)
     else .error s!"state {(D.st m.q).name} is not a place for a value"
   recognize_ok {m s f A} h := by
-    change (if D.holeCtx m.q then Except.ok ((m.q, m.buf), (), m.acc) else _) = _ at h
+    change (if D.holeCtx m.q then Except.ok ((m.q, m.buf), m.stk, m.acc) else _) = _ at h
     split at h
     · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, -, rfl⟩ := h
+      obtain ⟨rfl, rfl, rfl⟩ := h
       rfl
     · contradiction
   valid := D.valid
@@ -333,7 +361,7 @@ def context : Context D.lexer where
     rfl
 
 instance : DecidableEq D.lexer.Mode := inferInstanceAs (DecidableEq Mode)
-instance : DecidableEq D.context.F := inferInstanceAs (DecidableEq Unit)
+instance : DecidableEq D.context.F := inferInstanceAs (DecidableEq (List Nat))
 
 def tokText (t : Tok) : String := s!"{t.kind}({repr (String.ofList t.text)})"
 
@@ -341,6 +369,7 @@ def errText : Err → String
   | .unexpected c st msg => s!"unexpected {repr c} in {st}: {msg}"
   | .atEnd st msg => s!"end of input in {st}: {msg}"
   | .twoCloses st => s!"the description closes twice in {st}"
+  | .unclosed st => s!"end of input in {st}: unclosed nesting"
 
 /-- The characters some state treats specially, and the decoded text of the rules. -/
 def specialChars : List Char :=
@@ -358,8 +387,18 @@ def format : Format where
   tok_key {s s'} h _ c := by
     show D.tok s.1 c = D.tok s'.1 c
     simp only [tok, h]
-  finalF s _ := D.final s.1
-  finalF_ok h acc := D.context.final_ok h () acc
+  finalF s f := D.final s.1 && f.isEmpty
+  finalF_ok {s f} h acc := by
+    show D.finish ⟨s.1, acc, s.2, f⟩ = _
+    simp only [final, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨hk, he⟩, hf⟩ := h
+    have hf : f = [] := List.isEmpty_iff.mp hf
+    subst hf
+    unfold finish
+    simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, he,
+      List.reverse_nil, List.nil_append]
+    rw [D.tokOf_some hk acc]
+    rfl
   name := D.name
   tokText := tokText
   errText := errText
@@ -391,74 +430,91 @@ def tryChars (q : Nat) : List Char :=
   let other := ['a', 'b', 'Z', '0', '~', '#', 'é'].find? (fun c => !named.contains c)
   reps ++ other.toList
 
-/-- The state after character `c` in state `q`, if the lexer goes on. -/
-def next? (q : Nat) (c : Char) : Option Nat :=
-  match D.act q c with
-  | .go _ _ n => some n
-  | .close n | .emit _ _ n =>
-    match D.act n c with
-    | .go _ _ n' => some n'
-    | _ => none
-  | .fail _ => none
+/-- A configuration for the probe texts: a state and the stack. -/
+abbrev Conf := Nat × List Nat
 
-/-- Breadth-first: a shortest text from `init` to each reachable state. -/
-def paths : Array (Option (List Char)) := Id.run do
-  let n := D.states.size
-  let mut best : Array (Option (List Char)) := Array.replicate (n + 1) none
-  if D.init < n then best := best.set! D.init (some [])
-  let mut frontier := [D.init]
-  for _ in [0:n + 1] do
-    let mut next := []
-    for q in frontier do
-      let p := (best[q]?).join.getD []
-      for c in D.tryChars q do
-        match D.next? q c with
-        | some q' =>
-          if q' < n && (best[q']?).join.isNone then
-            best := best.set! q' (some (p ++ [c]))
-            next := q' :: next
+/-- The configuration after an action that does not close. -/
+def execNext (stk : List Nat) : Act → Option Conf
+  | .go _ _ n => some (n, stk)
+  | .push _ _ r n => some (n, r :: stk)
+  | .pop _ _ e =>
+    match stk with
+    | q :: rest => some (q, rest)
+    | [] => execNext [] e
+  | _ => none
+
+/-- The configuration after character `c`, if the lexer goes on. -/
+def next? (k : Conf) (c : Char) : Option Conf :=
+  match D.act k.1 c with
+  | .close n | .emit _ _ n => execNext k.2 (D.act n c)
+  | a => execNext k.2 a
+
+/-- How deep the probe texts nest. -/
+def probeDepth : Nat := 3
+
+/-- Breadth-first from the start: the reachable configurations (up to `probeDepth` on
+the stack), each with a shortest text to it, and the transitions between them. -/
+def explore : Array (Conf × List Char) × List (Nat × Char × Nat) := Id.run do
+  let start : Conf := (D.init, [])
+  let mut seen : Std.HashMap Conf Nat := ({} : Std.HashMap Conf Nat).insert start 0
+  let mut confs : Array (Conf × List Char) := #[(start, [])]
+  let mut edges : List (Nat × Char × Nat) := []
+  let mut i := 0
+  let limit := 4 * D.states.size + 64
+  while i < confs.size do
+    let (k, p) := confs[i]!
+    if k.1 < D.states.size then
+      for c in D.tryChars k.1 do
+        match D.next? k c with
+        | some k' =>
+          if k'.2.length ≤ probeDepth && k'.1 < D.states.size then
+            match seen[k']? with
+            | some j => edges := (i, c, j) :: edges
+            | none =>
+              if confs.size < limit then
+                seen := seen.insert k' confs.size
+                edges := (i, c, confs.size) :: edges
+                confs := confs.push (k', p ++ [c])
         | none => pure ()
-    frontier := next.reverse
-  return best
+    i := i + 1
+  return (confs, edges.reverse)
 
-/-- Whether the input may end in `q`. -/
-def endsOk (q : Nat) : Bool :=
-  match (D.st q).atEnd with
+/-- Whether the input may end in a configuration. -/
+def endsOk (k : Conf) : Bool :=
+  k.2.isEmpty &&
+  match (D.st k.1).atEnd with
   | .fail _ => false
   | _ => true
 
-/-- A short text from each state to a state where the input may end. -/
-def completions : Array (Option (List Char)) := Id.run do
-  let n := D.states.size
-  let mut best : Array (Option (List Char)) :=
-    (Array.range n).map fun q => if D.endsOk q then some [] else none
-  for _ in [0:64] do
+/-- A short text from each explored configuration to one where the input may end. -/
+def completions (confs : Array (Conf × List Char)) (edges : List (Nat × Char × Nat)) :
+    Array (Option (List Char)) := Id.run do
+  let mut best : Array (Option (List Char)) := confs.map fun (k, _) =>
+    if D.endsOk k then some [] else none
+  for _ in [0:confs.size + 1] do
     let mut changed := false
-    for q in [0:n] do
-      if (best[q]?).join.isNone then
-        for c in D.tryChars q do
-          if (best[q]?).join.isNone then
-            match D.next? q c with
-            | some q' =>
-              match (best[q']?).join with
-              | some t => best := best.set! q (some (c :: t)); changed := true
-              | none => pure ()
-            | none => pure ()
+    for (i, c, j) in edges do
+      if (best[i]?).join.isNone then
+        match (best[j]?).join with
+        | some t => best := best.set! i (some (c :: t)); changed := true
+        | none => pure ()
     if !changed then break
   return best
 
-/-- Texts that take every transition the description has from a reachable state, each
-completed to an end where possible, and the same texts cut short. -/
+/-- Texts that take every transition the description has from a reachable
+configuration, each completed to an end where possible, and the same texts cut short. -/
 def probeTexts : List (List Char) :=
-  let ps := D.paths
-  let cs := D.completions
-  let full := (List.range D.states.size).flatMap fun q =>
-    match (ps[q]?).join with
-    | none => []
-    | some p => (D.tryChars q).map fun c =>
+  let (confs, edges) := D.explore
+  let cs := D.completions confs edges
+  let full := confs.toList.flatMap fun (k, p) =>
+    if k.1 ≥ D.states.size then [] else
+    (D.tryChars k.1).map fun c =>
       let t := p ++ [c]
-      match D.next? q c with
-      | some q' => t ++ ((cs[q']?).join.getD [])
+      match D.next? k c with
+      | some k' =>
+        match confs.findIdx? (·.1 == k') with
+        | some j => t ++ ((cs[j]?).join.getD [])
+        | none => t
       | none => t
   dedup (full ++ full.map fun t => t.take (t.length - 1))
 

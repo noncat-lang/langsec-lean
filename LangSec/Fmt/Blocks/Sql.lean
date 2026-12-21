@@ -26,8 +26,11 @@ identifier directly followed by a quote); PostgreSQL dollar quoting; MySQL execu
 comments and optimizer hints (`/*!`, `/*+`); MySQL `--` at the end of the input; a
 number directly followed by an identifier character (`1abc`, `0x1F`); control
 characters outside strings and comments; NUL anywhere in PostgreSQL and in MySQL
-comments; and PostgreSQL block comments nested deeper than `maxDepth` (the database
-allows any depth: the block is finite-state, so it stops counting there).
+comments.
+
+PostgreSQL block comments nest to any depth: each `/*` inside a comment pushes on the
+block's stack, each `*/` pops, and the comment ends at the `*/` that finds the stack
+empty.
 
 ## Simplifications
 
@@ -38,8 +41,7 @@ literals separated by a newline is not modelled (they stay two tokens).
 ## Compared with
 
 The version 1 SQL model (`LangSecTest/Reference/Sql/`) on many texts, and through it
-with PostgreSQL and MySQL (`scripts/test-databases.sh`). The one difference is the
-nesting depth of PostgreSQL comments.
+with PostgreSQL and MySQL (`scripts/test-databases.sh`).
 -/
 
 namespace LangSec.Fmt.Blocks.Sql
@@ -71,17 +73,14 @@ inductive St where
   | slashStar
   | lineComment
   | blockFirst
-  | block (d : Nat)
-  | blockStar (d : Nat)
-  | blockSlash (d : Nat)
+  | block
+  | blockStar
+  | blockSlash
   | dollar
   | param
   deriving DecidableEq, Repr, Hashable
 
 instance : BEq St := ⟨fun a b => decide (a = b)⟩
-
-/-- How deep PostgreSQL block comments may nest in the block. -/
-def maxDepth : Nat := 8
 
 def whitespace : List Char := [' ', '\t', '\n', '\r', '\x0c']
 def identStartAscii : List Char := asciiLetters ++ ['_']
@@ -98,13 +97,12 @@ def phases : List Phase := [.int, .frac, .expStart, .expSign, .expDigits]
 def all (d : Dialect) : List St :=
   let quotes := if d = .postgres then ['\''] else ['\'', '"']
   let qids := if d = .postgres then ['"'] else ['`']
-  let depths := List.range' 1 (if d = .postgres then maxDepth else 1)
   [.start, .word] ++ phases.map .num ++ [.dot] ++
   quotes.flatMap (fun q => [.str q, .strQuote q] ++ (if d = .mysql then [.strEsc q] else [])) ++
   qids.flatMap (fun q => [.qid q, .qidQuote q]) ++
   [.dash, .slash, .slashStar, .lineComment] ++
   (if d = .mysql then [.dashDash, .blockFirst] else [.dollar, .param]) ++
-  depths.flatMap (fun n => [.block n, .blockStar n] ++ (if d = .postgres then [.blockSlash n] else []))
+  [.block, .blockStar] ++ (if d = .postgres then [.blockSlash] else [])
 
 /-- NUL: an error everywhere in PostgreSQL. -/
 def pgNul (d : Dialect) : List (List Char × SAct St) :=
@@ -220,7 +218,7 @@ def state (d : Dialect) : St → SState St
       dflt := .close .start, hole := false }
   | .slashStar =>
     { name := "after /*"
-      rules := [(['*'], .drop (if d = .postgres then .block 1 else .blockFirst))]
+      rules := [(['*'], .drop (if d = .postgres then .block else .blockFirst))]
       dflt := .fail "internal", atEnd := .fail "internal", hole := false }
   | .lineComment =>
     { name := "in a line comment"
@@ -232,29 +230,30 @@ def state (d : Dialect) : St → SState St
     { name := "after /* (MySQL)"
       rules := [(['\x00'], .fail "NUL"),
         (['!', '+'], .fail "executable comment or optimizer hint"),
-        (['*'], .drop (.blockStar 1))]
-      dflt := .drop (.block 1)
+        (['*'], .drop .blockStar)]
+      dflt := .drop .block
       atEnd := .fail "unterminated comment", hole := false }
-  | .block n =>
-    { name := s!"in a block comment, depth {n}"
-      rules := [(['\x00'], .fail "NUL"), (['*'], .drop (.blockStar n))] ++
-        (if d = .postgres then [(['/'], .drop (.blockSlash n))] else [])
-      dflt := .drop (.block n)
+  | .block =>
+    { name := "in a block comment"
+      rules := [(['\x00'], .fail "NUL"), (['*'], .drop .blockStar)] ++
+        (if d = .postgres then [(['/'], .drop .blockSlash)] else [])
+      dflt := .drop .block
       atEnd := .fail "unterminated comment", hole := false }
-  | .blockStar n =>
-    { name := s!"after * in a block comment, depth {n}"
+  | .blockStar =>
+    { name := "after * in a block comment"
       rules := [(['\x00'], .fail "NUL"),
-        (['/'], if n ≤ 1 then .go [comment] .drop .start else .drop (.block (n - 1))),
-        (['*'], .drop (.blockStar n))]
-      dflt := .drop (.block n)
+        -- PostgreSQL: the end of a nested comment pops; with an empty stack the
+        -- outermost comment ends.
+        (['/'], if d = .postgres then .pop [] .drop (.go [comment] .drop .start)
+          else .go [comment] .drop .start),
+        (['*'], .drop .blockStar)]
+      dflt := .drop .block
       atEnd := .fail "unterminated comment", hole := false }
-  | .blockSlash n =>
-    { name := s!"after / in a block comment, depth {n}"
-      rules := [(['\x00'], .fail "NUL"),
-        (['*'], if n < maxDepth then .drop (.block (n + 1))
-          else .fail "block comments nested too deep for the model"),
-        (['/'], .drop (.blockSlash n))]
-      dflt := .drop (.block n)
+  | .blockSlash =>
+    { name := "after / in a block comment"
+      rules := [(['\x00'], .fail "NUL"), (['*'], .push [] .drop .block .block),
+        (['/'], .drop .blockSlash)]
+      dflt := .drop .block
       atEnd := .fail "unterminated comment", hole := false }
   | .dollar =>
     { name := "after $", kind := some "param"

@@ -12,6 +12,7 @@ import LangSec.Fmt.Desc
 import LangSec.Fmt.Build
 import LangSec.Fmt.Blocks
 import LangSec.Fmt.Blocks.Sql
+import LangSec.Fmt.Blocks.Json
 import LangSec.Fmt.Blocks.Shell
 import LangSec.Fmt.Blocks.Html
 import LangSec.Fmt.Blocks.Encoders
@@ -19,4 +20,5 @@ import LangSec.DiffTest
 import LangSec.Examples.Specs
 import LangSec.Examples.ShellSpecs
 import LangSec.Examples.HtmlSpecs
+import LangSec.Examples.JsonSpecs
 import LangSec.Examples.AdHoc
