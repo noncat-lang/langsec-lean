@@ -386,11 +386,17 @@ Test inputs are biased towards the characters that are special somewhere
 * That the agent translated the code correctly. Mitigated, not proved, by the
   differential tests.
 * That `lake exe check` computes `verdict` correctly: it runs it as a program,
-  not in the kernel. A kernel-checked statement for one site comes from a
-  theorem proved by `decide`; today that works for small hand-written blocks
-  (`ls -b | wc -l` in about a second), not for blocks made with `Fmt.build`
-  (SQL, shell, HTML, JSON), whose state numbering uses a hash map the kernel cannot
-  evaluate (§14).
+  not in the kernel. This one can be removed per site: the kernel evaluates
+  `s.verdict.isProved = true` (`decide +kernel`), and `SiteSpec.sound_of_isProved`
+  turns that into the statement (R), `s.Sound`, with Lean's standard axioms only
+  (`LangSec.Examples.Kernel`: one site per building block, from under a second to
+  about four seconds; a hand-written block with many states, `vls`, about ten).
+  The building blocks made with `Fmt.build` are stored as literal state tables
+  (`Fmt.Literal`): `states_of%` evaluates the builder when the module is compiled,
+  and compiled code runs the builder itself (`implemented_by`), which is what
+  produced the literal. `Fmt.build` numbers the states by their position in the
+  list of all states, which the kernel can evaluate (slowly, for a large block);
+  compiled code uses a hash map with the same numbers.
 * That the building blocks match the real systems and runtimes: tested in CI
   for the versions and settings stated there, not proved.
 * That token kinds are what the real lexer hands to its parser (§2.1).
@@ -485,6 +491,12 @@ documents nested up to 200 deep. Of the texts the block rejects, `json.loads`
 accepts only the documented fail-closed cases: `NaN`, `±Infinity` and `\u`
 escapes of surrogates. Examples: `LangSec/Examples/JsonSpecs.lean`.
 
+Verdicts can be checked by the kernel (§10): `LangSec/Examples/Kernel.lean` has a
+kernel-checked theorem `s.Sound` for a proved site of every building block (SQL
+for PostgreSQL and MySQL, `sh -c`, HTML, JSON) and for two ad hoc formats, and
+`tests/consumer` one from another project. Counterexample, not-proved and
+no-contract verdicts reduce in the kernel as well.
+
 Verdicts that changed with the migration are all sharper, each with a
 counterexample that the real system confirms:
 
@@ -502,8 +514,10 @@ counterexample that the real system confirms:
 * **Parsers' depth limits** are not modelled: the blocks accept any nesting
   depth, a real parser may reject a very deep document (Python's recursion
   limit). That is a rejection, never another reading.
-* **No kernel check for built blocks.** `decide` reduces the verdict of a small
-  hand-written block, not of the blocks made with `Fmt.build` (§10).
+* **Kernel checks of large blocks are slow.** A block of your own made with
+  `Fmt.build`, without a literal table, takes the kernel minutes for thousands of
+  states (HTML: seven minutes, against a second with the literal); store it with
+  `states_of%` as the built-in blocks do (§10).
 * **Separators of one character.** `Py.split` and `Java.split` take a character;
   `split(", ")` and regular-expression separators are not in the catalogue.
 * **The catalogue is small**: coreutils lines and NUL records, Python `split`,

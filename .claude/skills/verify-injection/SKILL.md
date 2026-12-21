@@ -170,6 +170,19 @@ back with these replacements.
 Never write `sorry`, `admit`, `axiom` or `native_decide`: the checker rejects
 specifications that depend on them.
 
+For a proved site the user wants as a theorem, have the kernel check the verdict
+(no trust in the compiled checker), next to the specification:
+
+```lean
+set_option maxRecDepth 100000 in
+theorem findCustomer_sound : findCustomer.Sound :=
+  Fmt.SiteSpec.sound_of_isProved _ (by decide +kernel)
+```
+
+`decide +kernel` evaluates the verdict in the kernel: seconds for a site of the
+built-in blocks. If it fails, the verdict is not `proved`; run `lake exe check`
+for the reason.
+
 ### Code without a contract
 
 When no consumer is visible (a file for a third party, an external system):
@@ -267,7 +280,8 @@ content: report a shell argument that a program runs as code (`sh -c`, `eval`,
 `--` before it), `%` and `_` in a SQL `LIKE` pattern, and dynamic SQL.
 
 Always state the trust base with the result: the model's translation of the
-code (tested, not proved); the building blocks (tested in CI against
+code (tested, not proved); the compiled checker, unless the site has a
+kernel-checked theorem; the building blocks (tested in CI against
 PostgreSQL 17 and MySQL 8.4, dash and bash, html5lib, and the Python and Java
 runtimes, not against every version or browser); UTF-8 text; the driver for
 parameterised queries; every `opaque` token and `assumed` contract.

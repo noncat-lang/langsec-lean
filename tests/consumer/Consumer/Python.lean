@@ -4,8 +4,9 @@ import LangSec
 # Model of `tests/consumer/python/app.py`
 
 Built only from LangSec's building blocks (`Fmt.Blocks.Sql`), with the guards the
-code uses written as a table and a regular validator, and a user-side theorem
-about one site, to check that the public API works from another project.
+code uses written as a table and a regular validator, and user-side theorems about
+one site (one of them checked by the kernel), to check that the public API works from
+another project.
 -/
 
 namespace Consumer.Python
@@ -48,5 +49,11 @@ theorem findCustomer_safe {A : Analysis findCustomer.fmt Hole}
     (h : findCustomer.verdict = .proved A) {v : Val} (hv : findCustomer.Accepted v) :
     findCustomer.lexOf v = .ok (A.expected (guardSem findCustomer.fmt).read v) :=
   findCustomer.verdict_sound h hv
+
+set_option maxRecDepth 100000 in
+/-- The same statement with the verdict checked by the Lean kernel, not by the compiled
+`lake exe check`. -/
+theorem findCustomer_sound : findCustomer.Sound :=
+  Fmt.SiteSpec.sound_of_isProved _ (by decide +kernel)
 
 end Consumer.Python

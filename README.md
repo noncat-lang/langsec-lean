@@ -17,7 +17,8 @@ Status (design version 2, see `docs/design.md` §14):
 - the core (`LangSec/Fmt/`): templates with holes, `join` and terminated lists,
   nested languages, opaque tokens; guards as replacement tables, regular
   validators and guarded alternatives; `SiteSpec.verdict_sound` proves that a
-  `proved` verdict means the statement above;
+  `proved` verdict means the statement above, and `SiteSpec.sound_of_isProved`
+  gives it as a theorem checked by the kernel (`decide +kernel`);
 - building blocks (`LangSec/Fmt/Blocks*.lean`): PostgreSQL and MySQL, `sh -c`
   command lines, HTML, JSON (`json.loads`, `JSON.parse`), coreutils lines and NUL
   records, Python `split`, `splitlines` and `csv.reader`, Java `split`, with the
@@ -102,7 +103,16 @@ lake exe check LangSec.Examples.AdHoc   # ls | wc -l, vls, CSV with join/split, 
 ```
 
 The checker computes the verdict by running `SiteSpec.verdict` as compiled code;
-`SiteSpec.verdict_sound` is the theorem about that function.
+`SiteSpec.verdict_sound` is the theorem about that function. To have the Lean kernel
+check a verdict instead of trusting the compiled code, state it as a theorem:
+
+```lean
+theorem findCustomer_sound : findCustomer.Sound :=
+  Fmt.SiteSpec.sound_of_isProved _ (by decide +kernel)
+```
+
+This works for every building block (a second or a few for the sites in
+`LangSec.Examples.Kernel`); it may need `set_option maxRecDepth 100000`.
 
 A template is a list of parts: constant text, `.hole guard`, `.join sep [...]`
 (with `nonEmpty := true` if the program never writes an empty list),

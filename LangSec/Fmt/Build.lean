@@ -12,6 +12,11 @@ states of `σ`, and `build` numbers them.
 
 `build` is part of how a description is written, not of what is proved: the proofs
 are about the generated `Desc`, whatever generated it.
+
+The definition numbers the states by their position in `all` (`List.idxOf`), which the
+kernel can evaluate, so that `decide` can check a verdict about a built description.
+Compiled code numbers them with a hash map (`buildFast`, by `implemented_by`): the same
+numbers, the first position of each state, `all.length` for a state not in `all`.
 -/
 
 namespace LangSec.Fmt.Desc
@@ -42,28 +47,36 @@ def SAct.drop (next : σ) : SAct σ := .go [] .drop next
 def numbering (all : List σ) : Std.HashMap σ Nat :=
   (all.zipIdx).foldl (fun m (s, i) => if m.contains s then m else m.insert s i) {}
 
-def SAct.toAct (ix : Std.HashMap σ Nat) (n : Nat) : SAct σ → Act
-  | .go toks out next => .go toks out (ix.getD next n)
-  | .close next => .close (ix.getD next n)
-  | .emit k toks next => .emit k toks (ix.getD next n)
-  | .push toks out ret next => .push toks out (ix.getD ret n) (ix.getD next n)
-  | .pop toks out e => .pop toks out (e.toAct ix n)
+def SAct.toAct (ix : σ → Nat) : SAct σ → Act
+  | .go toks out next => .go toks out (ix next)
+  | .close next => .close (ix next)
+  | .emit k toks next => .emit k toks (ix next)
+  | .push toks out ret next => .push toks out (ix ret) (ix next)
+  | .pop toks out e => .pop toks out (e.toAct ix)
   | .fail msg => .fail msg
 
-def SState.toState (ix : Std.HashMap σ Nat) (n : Nat) (s : SState σ) : StateD where
+def SState.toState (ix : σ → Nat) (s : SState σ) : StateD where
   name := s.name
   kind := s.kind
-  rules := s.rules.map fun (cs, a) => (cs, a.toAct ix n)
-  dflt := s.dflt.toAct ix n
+  rules := s.rules.map fun (cs, a) => (cs, a.toAct ix)
+  dflt := s.dflt.toAct ix
   atEnd := s.atEnd
   hole := s.hole
 
-/-- The description with states `all` (state `i` is `all[i]`), starting in `init`. -/
-def build (name : String) (all : List σ) (init : σ) (f : σ → SState σ) : Desc :=
+/-- `build`, with the hash map. -/
+def buildFast {σ : Type} [BEq σ] [Hashable σ] (name : String) (all : List σ) (init : σ) (f : σ → SState σ) : Desc :=
   let ix := numbering all
+  let n := all.length
   { name := name
-    states := (all.map fun s => (f s).toState ix all.length).toArray
-    init := ix.getD init all.length }
+    states := (all.map fun s => (f s).toState (ix.getD · n)).toArray
+    init := ix.getD init n }
+
+/-- The description with states `all` (state `i` is `all[i]`), starting in `init`. -/
+@[implemented_by buildFast]
+def build {σ : Type} [BEq σ] [Hashable σ] (name : String) (all : List σ) (init : σ) (f : σ → SState σ) : Desc :=
+  { name := name
+    states := (all.map fun s => (f s).toState (all.idxOf ·)).toArray
+    init := all.idxOf init }
 
 /-- The index of a state in a built description (for tests). -/
 def idx (all : List σ) (s : σ) : Nat := all.idxOf s

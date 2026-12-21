@@ -1,4 +1,5 @@
 import LangSec.Fmt.Build
+import LangSec.Fmt.Literal
 
 /-!
 # Building block: a POSIX shell command line (`sh -c`)
@@ -201,12 +202,18 @@ def state : St → SState St
       atEnd := .fail "redirection without a target"
       hole := false }
 
-/-- `sh -c`: a POSIX shell command line. -/
-def command : Desc :=
+/-- `command`, with the state table still to be built. -/
+def commandBuilt : Desc :=
   { build "sh -c command line" all (.between true) state with
     valid := fun c => c != '\x00'
     attacks := ["x; id #", "x' ; id #", "x$(id)", "a b", "", "-x", "2", "if"]
     sample := "a"
     markers := ["op", "io"] }
+
+set_option maxRecDepth 100000 in
+/-- `sh -c`: a POSIX shell command line; the state table as a literal (`Fmt.Literal`). -/
+@[implemented_by commandBuilt]
+def command : Desc :=
+  { commandBuilt with states := states_of% commandBuilt, init := init_of% commandBuilt }
 
 end LangSec.Fmt.Blocks.Sh

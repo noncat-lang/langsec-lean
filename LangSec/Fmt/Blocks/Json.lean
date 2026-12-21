@@ -1,4 +1,5 @@
 import LangSec.Fmt.Build
+import LangSec.Fmt.Literal
 import LangSec.Fmt.Blocks.Encoders
 
 /-!
@@ -238,14 +239,21 @@ def decodeU (cs : List Char) : Option (List Char) :=
     some [Char.ofNat n]
   else none
 
-/-- A JSON document (RFC 8259), as `json.loads` and `JSON.parse` read it. -/
-def document : Desc :=
+/-- `document`, with the state table still to be built. -/
+def documentBuilt : Desc :=
   { build "JSON" all (.val .top) state with
     attacks := ["\",\"admin\":true,\"x\":\"", "\\", "\\\"", "1,\"admin\":true", "1}", "\n", "\\u0022", "01", "1 1"]
     sample := "a"
     -- Every document has `op` tokens; an injected literal (`"admin": true`) shows.
     markers := ["lit"]
     decoders := [decodeU] }
+
+set_option maxRecDepth 100000 in
+/-- A JSON document (RFC 8259), as `json.loads` and `JSON.parse` read it; the state
+table as a literal (`Fmt.Literal`). -/
+@[implemented_by documentBuilt]
+def document : Desc :=
+  { documentBuilt with states := states_of% documentBuilt, init := init_of% documentBuilt }
 
 /-! ## Encoders -/
 
