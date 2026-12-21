@@ -10,8 +10,8 @@ import LangSec.Check.Eval
 lake exe check [--json] Module...
 ```
 
-Finds every declaration of type `LangSec.SiteSpec` (SQL), `LangSec.Shell.SiteSpec`
-or `LangSec.Html.SiteSpec` defined in the given modules (which must be built
+Finds every declaration of type `LangSec.Fmt.SiteSpec` (any format, design version
+2), `LangSec.SiteSpec` (SQL), `LangSec.Shell.SiteSpec` or `LangSec.Html.SiteSpec` defined in the given modules (which must be built
 first) and reports, for each site:
 
 * `PROVED`: `SiteSpec.verdict` is `proved`, which by `SiteSpec.verdict_sound`
@@ -158,18 +158,62 @@ def reportCore (G : Core.Lang) (decl : Name) (s : Core.Spec G) (forbidden : Arra
         details := [reason]
         fields := [("reason", Json.str reason)] }
 
+/-- The report for a site of design version 2 (`LangSec.Fmt.SiteSpec`). -/
+def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report :=
+  let F := s.fmt
+  let toksText (ts : List F.L.Tok) : String :=
+    if ts.isEmpty then "(no tokens)" else " ".intercalate (ts.map F.tokText)
+  let outText : Except F.L.Err (List F.L.Tok) → String
+    | .ok ts => toksText ts
+    | .error e => s!"lexer error: {F.errText e}"
+  let base : Report :=
+    { decl, name := s.name, dialect := F.name, status := "", details := [], fields := [] }
+  let assumed := match s.contract with
+    | .assumed why => [s!"assumed consumer: {why}"]
+    | _ => []
+  if !forbidden.isEmpty then
+    let axs := forbidden.toList.map toString
+    { base with
+      status := "rejected"
+      details := [s!"depends on: {", ".intercalate axs}"]
+      fields := [("axioms", Json.arr (axs.map Json.str).toArray)] }
+  else
+    match s.verdict with
+    | .proved A =>
+      let v := Fmt.SiteSpec.valsFor (fun _ => "<value>".toList) 1 s.tmpl
+      { base with
+        status := "proved"
+        details := s!"tokens (one item per list): {toksText (A.expected (Fmt.guardSem F).read v)}" :: assumed
+        fields := assumed.map fun a => ("note", Json.str a) }
+    | .counterexample cx =>
+      { base with
+        status := "counterexample"
+        details := [s!"hole:     {cx.hole}", s!"value:    {repr (str cx.value)}",
+          s!"text:     {repr (str cx.text)}", s!"lexes to: {outText cx.outcome}",
+          s!"expected: {toksText cx.intended}"]
+        fields := [("hole", Json.num cx.hole), ("value", Json.str (str cx.value)),
+          ("query", Json.str (str cx.text)), ("lexesTo", Json.str (outText cx.outcome)),
+          ("expected", Json.str (toksText cx.intended))] }
+    | .notProved reason =>
+      { base with
+        status := "not-proved"
+        details := reason :: assumed
+        fields := [("reason", Json.str reason)] }
+
 /-- The kinds of site specifications `check` knows. -/
 inductive Kind where
   | sql
   | shell
   | html
+  | fmt
 
-def kinds : List Kind := [.sql, .shell, .html]
+def kinds : List Kind := [.sql, .shell, .html, .fmt]
 
 def Kind.typeName : Kind → Name
   | .sql => ``SiteSpec
   | .shell => ``Shell.SiteSpec
   | .html => ``Html.SiteSpec
+  | .fmt => ``Fmt.SiteSpec
 
 def Kind.report (env : Environment) (decl : Name) (forbidden : Array Name) :
     Kind → Except String Report
@@ -180,11 +224,12 @@ def Kind.report (env : Environment) (decl : Name) (forbidden : Array Name) :
   | .html =>
     (evalAs (Core.Spec Html.lang) env decl).map fun spec =>
       reportCore Html.lang decl spec forbidden
+  | .fmt => (evalAs1 Fmt.SiteSpec env decl).map fun spec => reportFmt decl spec forbidden
 
 def usage : String :=
   "usage: lake exe check [--json] Module...\n" ++
-  "Checks every site specification (LangSec.SiteSpec, LangSec.Shell.SiteSpec,\n" ++
-  "LangSec.Html.SiteSpec) defined in the given (built) modules."
+  "Checks every site specification (LangSec.Fmt.SiteSpec, LangSec.SiteSpec,\n" ++
+  "LangSec.Shell.SiteSpec, LangSec.Html.SiteSpec) defined in the given (built) modules."
 
 def run (args : List String) : IO UInt32 := do
   let json := args.contains "--json"

@@ -192,21 +192,26 @@ def attackValues (F : Format) (extra : List Char) : List (List Char) :=
 def diffPositions {F : Format} (a b : List F.L.Tok) : List Nat :=
   ((a.zip b).zipIdx.filter fun ((x, y), _) => x ≠ y).map (·.2)
 
-/-- `out` has the structure of `base`: same length, and equal tokens except at the
-positions where harmless values differ (`free`). -/
+/-- `out` has the structure of `base`: same length, equal tokens except at the
+positions where harmless values differ (`free`), and there tokens of the same kind. -/
 def sameStructure {F : Format} (base : List F.L.Tok) (free : List Nat)
     (out : Except F.L.Err (List F.L.Tok)) : Bool :=
   match out with
   | .ok toks => toks.length == base.length &&
-      ((toks.zip base).zipIdx.all fun ((x, y), i) => x == y || free.contains i)
+      ((toks.zip base).zipIdx.all fun ((x, y), i) =>
+        x == y || (free.contains i && F.shape x == F.shape y))
   | .error _ => false
+
+/-- The tokens, as the consumer's parser sees them. -/
+def parsed (s : SiteSpec) (v : Val) : Except s.fmt.L.Err (List s.fmt.L.Tok) :=
+  (s.lexOf v).map s.fmt.normalize
 
 /-- Search a counterexample on hole `i`, with `n` items per repetition. -/
 def searchHole (i : Nat) (n : Nat) : Option (Counterexample s.fmt) :=
   let F := s.fmt
   let base := valsFor (fun h => sampleFor F h.guard) n s.tmpl
   let alt := valsFor (fun h => sample2For F h.guard) n s.tmpl
-  match s.lexOf base, s.lexOf alt with
+  match s.parsed base, s.parsed alt with
   | .ok bt, .ok at' =>
     let free := diffPositions bt at'
     let found := (attackValues F []).filterMap fun a =>
@@ -214,7 +219,7 @@ def searchHole (i : Nat) (n : Nat) : Option (Counterexample s.fmt) :=
       let v := valsFor (fun h => if h.idx = i then a else sampleFor F h.guard) n s.tmpl
       -- Only values the program lets through.
       if !(guardAccepts s.tmpl v) then none else
-      let out := s.lexOf v
+      let out := s.parsed v
       if sameStructure bt free out then none
       else some { hole := i, value := a, text := s.render v, outcome := out, intended := bt }
     match found.find? (fun cx => match cx.outcome with
@@ -236,10 +241,14 @@ where
     | .icons x rest => guardAccepts body x && itemsOk body rest
     | _ => false
 
-/-- Search a counterexample on every hole. -/
+/-- Search a counterexample on every hole; one with a marker token if there is one. -/
 def search : Option (Counterexample s.fmt) :=
-  ((List.range s.holeCount).flatMap fun i => [(i, 1), (i, 2)]).findSome? fun (i, n) =>
-    s.searchHole i n
+  let all := ((List.range s.holeCount).flatMap fun i => [(i, 1), (i, 2)]).filterMap
+    fun (i, n) => s.searchHole i n
+  let marked := all.find? fun cx => match cx.outcome with
+    | .ok toks => toks.any s.fmt.marker
+    | .error _ => false
+  marked <|> all.head?
 
 /-- A repetition whose number of items cannot be told from the tokens. -/
 def ambiguousRep (A : Analysis s.fmt Hole) : Option Nat :=

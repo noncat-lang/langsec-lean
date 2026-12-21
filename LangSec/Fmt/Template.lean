@@ -56,6 +56,11 @@ structure Format where
   attackChars : List Char := []
   /-- Whole values to try in counterexample search. -/
   attacks : List String := []
+  /-- What the consumer's parser makes of the tokens, as tokens: for example, dropping
+  trailing empty fields. Used only to confirm counterexamples, never in a proof. -/
+  normalize : List L.Tok → List L.Tok := id
+  /-- The kind of a token, for comparing tokens whose content may differ. -/
+  shape : L.Tok → String := fun _ => ""
 
 /-- A format from a context whose token depends on the sub-mode only through its
 identity: the sub-modes are the token kinds, and the input may end where the context

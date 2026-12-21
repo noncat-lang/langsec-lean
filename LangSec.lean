@@ -18,3 +18,6 @@ import LangSec.Core.Regex
 import LangSec.Core.Branch
 import LangSec.Fmt.Template
 import LangSec.Fmt.Spec
+import LangSec.Fmt.Desc
+import LangSec.Fmt.Blocks
+import LangSec.Examples.AdHoc

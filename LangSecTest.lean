@@ -7,3 +7,4 @@ import LangSecTest.Shell.Sites
 import LangSecTest.Html.Lexer
 import LangSecTest.Html.Sites
 import LangSecTest.Fmt.Shell
+import LangSecTest.Fmt.AdHoc
