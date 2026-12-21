@@ -411,7 +411,12 @@ Test inputs are biased towards the characters that are special somewhere
   `s.verdict.isProved = true` (`decide +kernel`), and `SiteSpec.sound_of_isProved`
   turns that into the statement (R), `s.Sound`, with Lean's standard axioms only
   (`LangSec.Examples.Kernel`: one site per building block, from under a second to
-  about four seconds; a hand-written block with many states, `vls`, about ten).
+  about ten seconds). `lake exe check --kernel` does it for every proved site of a
+  module without a theorem in the source: it states `s.Sound` with the proof
+  `decide +kernel` writes and hands it to the kernel (`Check.kernelCheck`). A site
+  the kernel does not confirm (the compiled code differs from the definitions, as
+  with an `implemented_by` in the model) is reported as not proved
+  (`CheckFixtures/KernelMismatch.lean`).
   The building blocks made with `Fmt.build` are stored as literal state tables
   (`Fmt.Literal`): `states_of%` evaluates the builder when the module is compiled,
   and compiled code runs the builder itself (`implemented_by`), which is what
@@ -428,7 +433,8 @@ Test inputs are biased towards the characters that are special somewhere
 
 ## 11. Tools and process
 
-* `lake exe check`, `lake exe difftest` (encoders, validators, consumers),
+* `lake exe check` (with `--kernel`, also checked by the kernel), `lake exe
+  difftest` (encoders, validators, consumers),
   `lake exe axiom-audit`, the case generators for the CI comparisons.
 * The agent skill `.claude/skills/verify-injection/` gives agents the loop:
   find the sites and their consumers → write the model → `lake exe check` →
@@ -535,7 +541,9 @@ kernel-checked theorem `s.Sound` for a proved site of every building block (SQL
 for PostgreSQL and MySQL, `sh -c`, HTML, JSON, URL, a URL nested in HTML) and for
 two ad hoc formats, and
 `tests/consumer` one from another project. Counterexample, not-proved and
-no-contract verdicts reduce in the kernel as well.
+no-contract verdicts reduce in the kernel as well. `lake exe check --kernel` checks
+every proved site of the given modules in the kernel (in CI: the ad hoc examples and
+the project that requires LangSec by git URL).
 
 Verdicts that changed with the migration are all sharper, each with a
 counterexample that the real system confirms:

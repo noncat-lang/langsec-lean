@@ -199,7 +199,8 @@ theorem findCustomer_sound : findCustomer.Sound :=
 
 `decide +kernel` evaluates the verdict in the kernel: seconds for a site of the
 built-in blocks. If it fails, the verdict is not `proved`; run `lake exe check`
-for the reason.
+for the reason. `lake exe check --kernel` does the same check without a theorem in
+the model.
 
 ### Code without a contract
 
@@ -224,7 +225,14 @@ defined format need a contract, which a proof cannot replace.
 ```sh
 lake build MyModel
 lake exe check MyModel          # or: lake exe check --json MyModel
+lake exe check --kernel MyModel # also checks each proved site in the Lean kernel
 ```
+
+Use `--kernel` for the final run: the verdict then rests on the kernel, not on the
+compiled checker (seconds per site; a few GB of memory for the larger blocks). A
+proved site that the kernel does not confirm is reported as not proved; that means
+the compiled code and the definitions differ (an `implemented_by` in the model):
+remove it.
 
 - `PROVED`: (R) for every value the guards let through, provided the model
   matches the code (step 4). Lossy holes and opaque tokens are listed.
