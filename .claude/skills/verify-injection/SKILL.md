@@ -1,31 +1,48 @@
 ---
 name: verify-injection
-description: Prove with Lean and the LangSec package that the SQL queries, shell command lines or HTML a program builds are free of injection, or find a concrete attack. Use when asked to check existing code for SQL injection, command injection or XSS, or when writing new code that builds SQL, `sh -c` command lines or HTML from strings, in any language (Java, TypeScript, Python, ...).
+description: Prove with Lean and the LangSec package that the text a program builds from strings is free of injection, or find a concrete attack. Covers SQL, `sh -c` command lines and HTML, and ad hoc formats read back by other code (lines for `wc -l`, `",".join` read with `split(",")`, CSV, log lines, a hand-written reader). Use when asked to check existing code for SQL injection, command injection, XSS or broken record formats, or when writing new code that builds such text, in any language (Java, TypeScript, Python, ...).
 ---
 
-# Verify a program's SQL queries, shell commands and HTML with LangSec
+# Verify the text a program builds with LangSec
 
-You model each place where the program builds a SQL query as a Lean
-`LangSec.SiteSpec`, let Lean decide whether it is injection-free, and test that
-your model matches the real code. Read `docs/design.md` once for the background.
+You model each place where the program builds text from constant parts and
+values (a *site*) as a Lean `LangSec.Fmt.SiteSpec`, let Lean decide whether it is
+injection-free, and test that your model matches the real code. Read
+`docs/design.md` once for the background.
 
 The ground rule: **you may change the program, never the check.** A failing
 check is information. Do not weaken the model, the guards, the tests or the
 LangSec library to get a green result.
 
-## 1. Find the query sites
+What `PROVED` means: for every value the guards let through, the consumer reads
+the text as the same sequence of tokens as with harmless placeholders, and each
+value's token holds exactly that value, decoded (statement (R), proved by
+`SiteSpec.verdict_sound`). The expected tokens are computed by LangSec, never
+written by you.
 
-Find every place where SQL text is built from values: string concatenation,
-formatting or templates that end up in `execute`, `query`, `prepareStatement`
-and similar. For each site note:
+## 1. Find the sites and their consumers
 
-- the dialect (PostgreSQL or MySQL; anything else is not covered: report it);
-- the constant text, character for character, including spaces and quotes;
+Find every place where text is built from values: `+`, `format`, f-strings,
+templates, `join`, `StringBuilder`. For each site note:
+
+- the constant text, character for character, including spaces, quotes and
+  newlines;
 - each value inserted, and exactly what the code does to it first: an escaping
-  function, a validation, or nothing.
+  function, a check, or nothing;
+- lists written with `join` or a loop, and whether the list can be empty;
+- **who reads the text**, the *consumer*:
+  - a target system: PostgreSQL, MySQL, a shell (`sh -c`, `os.system`,
+    `shell=True`, `child_process.exec`), a browser;
+  - other code of this or another program: `split`, `splitlines`, `csv.reader`,
+    a loop over lines, `wc -l`, `xargs -0`, a hand-written parser;
+  - nobody visible: a file or a message for a third party.
 
-Parameterised queries (`$1`, `?` with bound parameters) need no site: the
-driver keeps the value out of the query text. Note them as safe by assumption.
+**Look for test code** that reads the output (round-trip tests, fixtures,
+parsers in tests). It often shows the real consumer and its separators. If there
+is none, say so in the report: it is a hint, not a blocker.
+
+Parameterised queries (`$1`, `?` with bound parameters) need no site: the driver
+keeps the value out of the query text. Note them as safe by assumption.
 
 ## 2. Write the model
 
@@ -48,131 +65,198 @@ name = "Model"
 
 Run `lake update` once, then put the specifications in modules of `Model`.
 `tests/consumer/` in the LangSec repository is a complete example for Python,
-Java and TypeScript code, and `examples/lean/Demo/` has more. One `SiteSpec` per
-site:
+Java and TypeScript code; `examples/lean/Demo/` and `LangSec/Examples/` have more.
 
 ```lean
 import LangSec
-open LangSec LangSec.Sql LangSec.Encoder
+open LangSec LangSec.Core LangSec.Fmt LangSec.Encoder
 
 /-- `escape_sql` in src/db.py: doubles single quotes. -/
 def escapeSql : Table := .ofStrings [('\'', "''")]
 
-def findUser : SiteSpec where
+def findUser : Fmt.SiteSpec where
   name := "find_user in src/db.py"
-  dialect := .postgres
-  pre := "SELECT * FROM users WHERE name = '"
-  holes := [(.table '\'' escapeSql, "'")]
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM users WHERE name = '", .hole (.table escapeSql), "'"]
 ```
+
+### The consumer: a building block
+
+Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
+
+| Consumer | Block |
+|---|---|
+| PostgreSQL, MySQL | `Blocks.Sql.postgres`, `Blocks.Sql.mysql` |
+| `sh -c` command line (POSIX sh; dash and bash agree on it) | `Blocks.Sh.command` |
+| an HTML document or fragment (HTML5 tokenizer) | `Blocks.Html.document` |
+| lines (`wc -l`, `while read -r`) | `Blocks.Coreutils.lines` |
+| NUL-terminated records (`find -print0`, `xargs -0`) | `Blocks.Coreutils.nulRecords` |
+| Python `s.split(c)`, `s.split()`, `s.splitlines()` | `Blocks.Py.split c`, `Blocks.Py.splitWs`, `Blocks.Py.splitlines` |
+| Python `csv.reader` (default dialect) | `Blocks.Py.csvReader` |
+| Java `s.split(c)` (drops trailing empty fields) | `Blocks.Java.split c` |
+
+Blocks are named per runtime because the same operation differs
+(`"a,,".split(",")` is three fields in Python, one in Java). Every block is
+compared with the real system or runtime in CI.
+
+A consumer that matches no block (a hand-written reader, a loop over
+characters, a regular expression with groups) is written as a `Desc`: states,
+characters and actions (keep a character, drop it, add decoded text, close the
+token, emit a separator, fail). `vlsReader` in `LangSec/Examples/AdHoc.lean` and
+`cronLine` in `LangSecTest/Fmt/Nest.lean` are examples. Model the reader as it
+is, including what it rejects; let it fail (`.fail "..."`) on whatever you do
+not model. Then test it against the real reader (step 4). Only deterministic,
+context-free readers fit; for anything beyond that (length prefixes,
+here-documents, backreferences), report *not supported*.
+
+Normalisations *after* the split (`strip`, `lower`, `int`) are not part of the
+consumer: they cannot change the structure. Mention them in the report. A
+normalisation *before* the split (`line.strip().split(",")`) is part of it.
+
+### The template: `parts`
+
+| The code | Part |
+|---|---|
+| constant text | a string literal |
+| a value | `.hole g` |
+| `sep.join(items)` | `.join sep [body]`, with `(nonEmpty := true)` only if the code guarantees a non-empty list |
+| one item plus a terminator per element (`for x: out += x + "\n"`) | `.terminated sep [body]` |
+| a value that is itself text of another language (a CSV record in a log line, a command for `ssh`, a URL in `href`) | `.nest innerFmt [innerParts] g`, where `g` is the outer encoder |
+| a value passed on to a consumer you cannot see, after a deliberate review | `.opaque g "<reason>"` |
+
+### The guards
 
 Choose each hole's guard by what the code **actually does**, not by what it
 should do:
 
 | The code | Guard |
 |---|---|
-| a character-replacement escaper | `.table q t`, with `t` listing every replacement |
-| a check that accepts exactly non-empty ASCII digit strings | `.digits` |
-| no escaping, inside quotes `q` | `.rawStr q` |
-| no validation, in a number position | `.rawNum` |
-| another escaper or validator | `.encoder q f proof` / `.validator f proof`, with a real proof |
+| a character-replacement escaper | `.table t`, with `t` listing every replacement |
+| a check (`isdigit`, `re.fullmatch`, length, `startswith`) | `.regex r`, the exact set of accepted values as a regular expression (`LangSec.Core.Regex`) |
+| an escaper that chooses the spelling by the value (CSV minimal quoting, `shlex.quote`) | `.branches [...]`: each branch `{ cond, pre, codec, post }` |
+| nothing | `.raw` |
+
+Ready-made guards for common library functions:
+
+- SQL: `Blocks.Sql.quoteDoubling`, `Blocks.Sql.backslashEscape`,
+  `Blocks.Sql.mysqlRealEscapeString`, `Blocks.Sql.digits`;
+- shell: `Blocks.Sh.sqEscape` (inside `'...'`), `Blocks.Sh.dqEscape` (inside
+  `"..."`), `Blocks.Sh.shlexQuote` (Python's `shlex.quote`), also
+  `Blocks.Py.shlexQuote`;
+- HTML: `Blocks.Html.pyHtmlEscape`, `Blocks.Html.pyHtmlEscapeNoQuote`,
+  `Blocks.Html.htmlEscape` (Spring's `HtmlUtils.htmlEscape(s, "UTF-8")`),
+  `Blocks.Html.springHtmlEscape` (`HtmlUtils.htmlEscape(s)`, which also writes
+  named references such as `&auml;`), and the OWASP Java Encoder's
+  `Encode.forHtml`, `forHtmlContent` and `forHtmlAttribute` as
+  `Blocks.Html.owaspForHtml`, `Blocks.Html.owaspForHtmlContent`,
+  `Blocks.Html.owaspForHtmlAttribute`;
+- ad hoc: `Blocks.Coreutils.lsB` (`ls -b`), `Blocks.Py.csvField` and
+  `Blocks.Py.csvOnlyField` (`csv.writer`).
+
+Use the one for the function the code calls, even where another would also be
+safe. An escaper that replaces some characters instead of escaping them (OWASP
+writes a space for control characters) lists them in the table's `subst`
+(`{ entries := ..., subst := [(c, ' ')] }`); the proved site then reads the value
+back with these replacements.
 
 Never write `sorry`, `admit`, `axiom` or `native_decide`: the checker rejects
 specifications that depend on them.
+
+### Code without a contract
+
+When no consumer is visible (a file for a third party, an external system):
+
+1. If a consumer exists in the code after all (the text flows into `split`,
+   `json.loads`, `sh -c`), model it.
+2. Otherwise set `contract := .none "<why>"`: the verdict is *not proved (no
+   contract)*, exit code non-zero. If you assume a format instead (RFC 4180, "fields
+   separated by `;`"), set `contract := .assumed "<what>"`; the report states the
+   assumption and gives **lint hints**: characters of the constant text, probably
+   separators, that a value may contain.
+3. A token the consumer treats as code (`href` with an open scheme, `onclick`,
+   the argument of `sh -c`, a crontab command) can never be opaque: model the
+   inner language with `.nest`.
+
+Report such sites as a design problem: applications that exchange text without a
+defined format need a contract, which a proof cannot replace.
 
 ## 3. Check
 
 ```sh
 lake build MyModel
-lake exe check MyModel
+lake exe check MyModel          # or: lake exe check --json MyModel
 ```
 
-- `PROVED`: injection-free for every value the guards let through
-  (`SiteSpec.verdict_sound`), provided the model matches the code (step 4).
-- `COUNTEREXAMPLE`: a concrete attack value, the query it produces and its
-  tokens. This is a real finding.
-- `NOT PROVED`: the site is outside the model (for example, a string hole in
-  identifier position such as `ORDER BY <hole>`, two holes in one literal, or an
-  unsupported SQL construct). Report it; do not call it safe. A hole inside a
-  literal with constant text around it (`LIKE '%<hole>%'`) is supported; note
-  that `%` and `_` in the value still act as wildcards, which the proof does not
-  cover.
+- `PROVED`: (R) for every value the guards let through, provided the model
+  matches the code (step 4). Lossy holes and opaque tokens are listed.
+- `COUNTEREXAMPLE`: a concrete value, the text it produces, the tokens the
+  consumer sees and the tokens expected. This is a real finding.
+- `NOT PROVED`: with the reason, for example:
+  - a hole in a code position: a SQL keyword or identifier (`ORDER BY <hole>`
+    with a value that cannot break out is still not data), the command name in a
+    shell, a script, `style` or event handler in HTML, a URL attribute whose
+    scheme is not fixed by constant text before the hole (`href="` + value can
+    be `javascript:`; `href="/users/` + value cannot). For a hole that chooses
+    between names, write one fixed text per allowed name instead;
+  - two holes in one token;
+  - an empty list that cannot be told apart from a list with one empty item
+    (`[]` and `[""]` give the same text): declare `nonEmpty` only if the code
+    guarantees it, or fix the code;
+  - *no contract* (step 2);
+  - a construct outside the block (it fails closed): report it, do not call the
+    site safe.
 - `REJECTED`: the specification depends on `sorry` or an extra axiom. Fix the
   specification.
 
+The exit code is 0 only if every site is proved.
+
 ## 4. Test the model against the code
 
-For every hole whose guard is not `raw`, write an adapter: a small program in
-the target language that calls the real escaper or validator. It reads
-`{"input": "..."}` lines from stdin and answers each line with
-`{"output": "..."}` (escaper) or `{"accept": true|false}` (validator; answer
-`false` if the code rejects by throwing), flushing after each line. Then:
+**Encoders and validators.** For every hole whose guard is not `raw`, write an
+adapter: a small program in the target language that calls the real escaper or
+check. It reads `{"input": "..."}` lines from stdin and answers each line with
+`{"output": "..."}` (escaper) or `{"accept": true|false}` (check; answer `false`
+if the code rejects by throwing), flushing after each line. Then:
 
 ```sh
 lake exe difftest MyModel MyModel.findUser 0 -- python3 adapter.py escape_sql
 ```
 
-A mismatch means your model is wrong about the code. Fix the **model** so that
-it describes the code as it is (often the code then turns out to be unsafe), or
-fix the **code**. Never drop the adapter or narrow its inputs.
+**Consumers you wrote as a `Desc`.** The adapter calls the real reader and
+answers `{"text": "..."}` with `{"tokens": [["<kind>", "<content>"], ...]}` or
+`{"reject": true}`:
+
+```sh
+lake exe difftest --consumer MyModel MyModel.myReader -- python3 reader_adapter.py
+```
+
+`tests/difftest/` has adapters of both kinds (`vls_reader.py`,
+`py_csv_reader.py`). The library's own blocks are already tested in CI.
+
+A mismatch means your model is wrong about the code. Fix the **model** so that it
+describes the code as it is (often the code then turns out to be unsafe), or fix
+the **code**. Never drop the adapter or narrow its inputs.
 
 ## 5. Act on the result
 
 - Checking existing code: report every site with its verdict and, for each
-  counterexample, the value and the query. Report what is outside the model.
-- Building new code: prefer parameterised queries. If the code must build SQL
-  text, use an escaper and a validator that the check proves and the
-  differential test confirms, and keep the specification and the adapter next
-  to the code. Repeat steps 3 and 4 after every change to a query.
+  counterexample, the value, the text and the tokens. Report what is outside the
+  model, the sites without a contract, the lint hints, the normalisations, and
+  whether test code showed the consumer.
+- Building new code: prefer parameterised queries, argument vectors instead of
+  `sh -c`, template engines with auto-escaping, and library writers (`csv`,
+  `json`) over `+` and `join`. If the code must build text, use an escaper and a
+  check that the check proves and the differential test confirms, and keep the
+  specification and the adapter next to the code. Repeat steps 3 and 4 after
+  every change to a site.
+
+Even a proved site says nothing about what the consumer does with a value's
+content: report a shell argument that a program runs as code (`sh -c`, `eval`,
+`find -exec`, `ssh`) or reads as an option (a value starting with `-` without
+`--` before it), `%` and `_` in a SQL `LIKE` pattern, and dynamic SQL.
 
 Always state the trust base with the result: the model's translation of the
-code (tested, not proved), the SQL lexer model (tested against the
-documentation and in CI against PostgreSQL 17 and MySQL 8.4), a UTF-8
-connection, the driver for parameterised queries.
-
-## Shell commands and HTML
-
-The same loop works for command lines run through a shell (`subprocess` with
-`shell=True`, `os.system`, `child_process.exec`, `Runtime.exec` with `sh -c`) and
-for HTML built from strings. Use `LangSec.Shell.SiteSpec` or
-`LangSec.Html.SiteSpec` instead of `SiteSpec`; there is no dialect, and the guard
-does not name the hole's place (the analysis finds it):
-
-| The code | Guard |
-|---|---|
-| a character-replacement escaper (`html.escape`, `'` → `'\''`) | `.table t` |
-| Python's `shlex.quote` | `.encoder .none shlexQuote shlexQuote_none` (between words) or `.encoder .plain shlexQuote shlexQuote_plain` (inside a word) |
-| a check that accepts only non-empty values of some characters | `.charset allowed` |
-| another escaper or validator | `.encoder s0 f proof` / `.validator allowed f proof` |
-| nothing | `.raw` |
-
-Ready-made tables: `Shell.sqEscape` (inside `'...'`), `Shell.dqEscape` (inside
-`"..."`), `Html.pyHtmlEscape`, `Html.pyHtmlEscapeNoQuote`, `Html.htmlEscape` (Spring's
-`HtmlUtils.htmlEscape(s, "UTF-8")`), `Html.springHtmlEscape` (Spring's
-`HtmlUtils.htmlEscape(s)` without an encoding, which also writes named
-references such as `&auml;`), and the OWASP Java Encoder's `Encode.forHtml`,
-`forHtmlContent` and `forHtmlAttribute` as `Html.owaspForHtml`,
-`Html.owaspForHtmlContent` and `Html.owaspForHtmlAttribute`. Use the one for the
-function the code calls, even where another would also be safe.
-
-An escaper that replaces some characters instead of escaping them (OWASP writes
-a space for control characters) needs those characters in the table's `subst`
-(`{ entries := ..., subst := [(c, ' ')] }`); otherwise the check reports the
-first such character as a counterexample even though nothing is injected. A
-proved site then says which holes have such an encoder. Examples: `LangSec/Examples/ShellSpecs.lean`,
-`LangSec/Examples/HtmlSpecs.lean`.
-
-What `NOT PROVED` means there, and what to report beyond the verdict:
-
-- Shell: a value in the command name, after `>` without a space, right before a
-  redirection, or inside `$`/backticks/globbing (outside the model). Even a
-  proved site passes the value as one argument only: report it if the command
-  runs its argument as code (`sh -c`, `eval`, `find -exec`, `ssh`) or the value
-  can start with `-` without a `--` before it.
-- HTML: a value inside `<script>`/`<style>`/`<textarea>`, an event handler
-  (`on*`), `style`, `srcdoc`, an unquoted attribute, or a URL attribute whose
-  scheme is not fixed by constant text before the hole (`href="` + value can be
-  `javascript:`; `href="/users/` + value cannot). Prefer a template engine with
-  auto-escaping for new code; model the escaping it does.
-
-Trust base: the shell model is tested in CI against dash and bash, the HTML
-model against html5lib (not against browsers directly).
+code (tested, not proved); the building blocks (tested in CI against
+PostgreSQL 17 and MySQL 8.4, dash and bash, html5lib, and the Python and Java
+runtimes, not against every version or browser); UTF-8 text; the driver for
+parameterised queries; every `opaque` token and `assumed` contract.

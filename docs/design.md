@@ -5,7 +5,7 @@ hand-written lexer model each. Version 2 extends the approach to **any output
 language**, including ad hoc formats that a developer never wrote a grammar for
 (`ls | wc -l`, a CSV-like line built with `+` and read back with `split`). The
 decisions below were agreed in a design review; §14 lists the implementation
-status.
+status and the known limits.
 
 ## 1. Goal
 
@@ -346,11 +346,12 @@ The generic core of version 1 stays the foundation:
 
 On top of it, a **format description**: states, character classes and actions
 (add decoded text to the token, end the token and consume or re-read the
-character, emit a separator, push or pop the stack). The library builds a
-`Core.Lexer` and a `Core.Context` from every description and proves their
-obligations once, generically; a concrete description needs no proof. The stack
-lives in the context's *frame*, which a value cannot change, so nesting
-(brackets, JSON-like structure) is covered by the same proofs. Token kinds are
+character, emit a separator; push or pop a stack is still to come, §14). The
+library builds a `Core.Lexer` and a `Core.Context` from every description and
+proves their obligations once, generically; a concrete description needs no
+proof. The stack is meant to live in the context's *frame*, which a value cannot
+change, so that nesting (brackets, JSON-like structure) is covered by the same
+proofs; until then, nesting is unrolled to a fixed depth in the states. Token kinds are
 part of the description, so tokens of different states can be the same kind
 (§2.1).
 
@@ -383,7 +384,10 @@ Test inputs are biased towards the characters that are special somewhere
   differential tests.
 * That `lake exe check` computes `verdict` correctly: it runs it as a program,
   not in the kernel. A kernel-checked statement for one site comes from a
-  theorem proved by `decide`.
+  theorem proved by `decide`; today that works for small hand-written blocks
+  (`ls -b | wc -l` in about a second), not for blocks made with `Fmt.build`
+  (SQL, shell, HTML), whose state numbering uses a hash map the kernel cannot
+  evaluate (§14).
 * That the building blocks match the real systems and runtimes: tested in CI
   for the versions and settings stated there, not proved.
 * That token kinds are what the real lexer hands to its parser (§2.1).
@@ -403,11 +407,16 @@ Test inputs are biased towards the characters that are special somewhere
 
 ## 12. The version 1 models
 
-The hand-written models of SQL (`LangSec/Sql/`), the shell and HTML are kept as
-**reference oracles** for the tests (`LangSecTest/Reference/`): the building
-blocks built on format descriptions must give the same result on all CI cases.
+The hand-written models of SQL, the shell and HTML (formerly `LangSec/Sql/`,
+`LangSec/Shell/`, `LangSec/Html/`) are kept as **reference oracles** for the
+tests, in `LangSecTest/Reference/`, with their namespaces unchanged. The
+building blocks built on format descriptions must give the same result:
+`lake exe reference-compare` runs both on the probe texts of each block, all
+short strings over its special characters and random texts, and CI fails on
+any difference that is not documented in `LangSecTest/Reference/*Block.lean`.
 Users get only building blocks; there is no second way to write a language for
-them.
+them. `LangSecTest/Reference/Verdicts.lean` compares the verdicts of the
+example sites under both.
 
 ## 13. Open threads
 
@@ -417,7 +426,7 @@ them.
 * A parser generator for context-free building blocks (§8).
 * Further runtimes for the catalogue (§4.2).
 
-## 14. Acceptance criteria and implementation plan
+## 14. Acceptance criteria, status and known limits
 
 Version 2 is done when these run as examples, with their CI comparisons:
 
@@ -429,16 +438,78 @@ Version 2 is done when these run as examples, with their CI comparisons:
   and in Java, which also shows Java dropping trailing empty fields;
 * all CI comparisons of version 1, against the reference oracles.
 
-Phases, in this order:
+### Status
 
-1. **Core**: the statements (R) and (E), regular validators, guarded
-   alternatives, repetition.
-2. **Building blocks**: the catalogue with comparisons against Python, Java,
-   TypeScript and coreutils; the consumer difftest; generated attack values.
-3. **Nesting** and opaque tokens.
-4. **Migration** of SQL, shell and HTML to building blocks; the version 1
-   models become reference oracles.
-5. **Skill, README and the acceptance examples.**
+All five phases are implemented, in this order: (1) core, (2) building blocks,
+(3) nesting and opaque tokens, (4) migration of SQL, shell and HTML, (5) skill,
+README and the acceptance examples.
+
+The acceptance examples are in `LangSec/Examples/AdHoc.lean`
+(`lake exe check LangSec.Examples.AdHoc`):
+
+| Site | Verdict |
+|---|---|
+| `ls \| wc -l` | counterexample `"a\nb"`: a name with a newline counts twice |
+| `ls -b \| wc -l` | proved |
+| `vls`, bug B1 | counterexample: a name ending in `:` (here `:`) reads as a header |
+| `vls`, fixed | proved |
+| `",".join` / Python `split(",")`, fields without `,` | not proved: `[]` and `[""]` give the same text |
+| the same, non-empty list | proved |
+| `String.join` / Java `split(",")`, fields without `,` | counterexample: an empty last field is dropped |
+| the same, non-empty fields | proved |
+| `csv.writer` / `csv.reader`, rows and fields | proved |
+| a report line without a reader, format assumed | counterexample, with the assumption and lint hints |
+| the same, no contract | not proved (no contract), exit code 1 |
+
+The consumers they use are compared in CI with Python, Java, `wc -l` and
+`ls` (`scripts/test-blocks.sh`), and the hand-written `vls` reader with its
+Python implementation (`lake exe difftest --consumer`, `scripts/test-difftest.sh`).
+
+The SQL, shell and HTML blocks agree with the version 1 oracles on every
+compared text except the documented differences: the shell block reads a quoted
+keyword as the command name (`'if'`) as a word, where version 1 failed closed,
+and a quoted digit before a redirection (`'2'>x`) as a word, where version 1 read
+an IO number (in POSIX only unquoted digits are one; dash and bash agree); the SQL
+block fails closed on PostgreSQL comments nested
+deeper than 8. They are also compared, as before, with PostgreSQL 17 and
+MySQL 8.4, dash and bash, and html5lib.
+
+Verdicts that changed with the migration are all sharper, each with a
+counterexample that the real system confirms:
+
+* a hole after `ORDER BY` with a quote-doubling or backslash escaper
+  (`sortByColumn`, `sortBooks`): version 1 said *not proved*, the block finds
+  `1 OR 1=1`;
+* a command name from a value (`commandFromValue`): the block finds `if`;
+* an unquoted HTML attribute value with an escaper that leaves white space alone
+  (`avatar`, `badge` in `tests/consumer`): the block finds `x\tx`, a new
+  attribute; replayed through the Java code and the Spring app and parsed with
+  html5lib in CI.
+
+### Known limits
+
+* **The blocks are finite-state.** `Desc` has no stack yet (§8): nesting is
+  unrolled to a fixed depth, and deeper input fails closed (PostgreSQL's nested
+  comments: depth 8). Context-free consumers with unbounded nesting (`json`)
+  need the stack in the frame, which is not implemented.
+* **No kernel check for built blocks.** `decide` reduces the verdict of a small
+  hand-written block, not of the blocks made with `Fmt.build` (§10).
+* **Separators of one character.** `Py.split` and `Java.split` take a character;
+  `split(", ")` and regular-expression separators are not in the catalogue.
+* **The catalogue is small**: coreutils lines and NUL records, Python `split`,
+  `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`. No
+  JavaScript blocks yet, no `json`.
+* **Lossy layers in a nest** are supported when all branches of the outer guard
+  share one codec; otherwise the nested site is *not proved*.
+* **`csv.writer` with one empty field**: the writer's special case (`""`) is a
+  separate guard (`Py.csvOnlyField`); with the general field guard, a row of
+  one empty field reads as an empty row (a counterexample, correctly).
+* **HTML URLs**: a URL attribute counts as fixed only through constant text with
+  `:`, `/`, `?` or `#` before the hole; values are allowed only in plain and in
+  such URL attributes, not in `style`, `srcset`, event handlers or `<meta
+  content>`. There is no URL block yet to nest into `href`.
+* **Static inference** of the consumer from code (§4.4) and black-box inference
+  are future work; the agent writes the model and the differential tests check it.
 
 ## 15. Dependencies and conventions
 
