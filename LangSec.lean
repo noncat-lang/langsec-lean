@@ -14,3 +14,7 @@ import LangSec.Shell.Encoders
 import LangSec.Examples.ShellSpecs
 import LangSec.Html.Encoders
 import LangSec.Examples.HtmlSpecs
+import LangSec.Core.Regex
+import LangSec.Core.Branch
+import LangSec.Fmt.Template
+import LangSec.Fmt.Spec

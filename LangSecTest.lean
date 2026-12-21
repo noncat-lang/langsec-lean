@@ -6,3 +6,4 @@ import LangSecTest.Shell.Lexer
 import LangSecTest.Shell.Sites
 import LangSecTest.Html.Lexer
 import LangSecTest.Html.Sites
+import LangSecTest.Fmt.Shell
