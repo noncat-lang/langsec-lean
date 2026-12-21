@@ -30,6 +30,137 @@ not aim for compatibility with them.
   the lexer's literal decoding `decode`, `decode(encode(v)) = v` and the
   encoded value never closes the literal. Confinement follows from this.
 
+## 2a. What the proofs state, and what they do not
+
+### How the formalisation works
+
+1. **A lexer model per output language**, as a state machine (`Core.Lexer`): a
+   mode, a step function per character, and an accumulator for the token being
+   built. It fails closed: what the model does not cover is an error, never a
+   guessed token.
+2. **Contexts** (`Core.Context`): the modes in which the lexer collects the
+   *content* of a token (inside `'...'` in SQL, a shell argument word, HTML text,
+   a quoted attribute value). There it acts as a sub-automaton that only appends
+   to the content and does not look at what was collected so far.
+3. **One value** (`Context.EncOk`): read in context `s0`, the encoded value
+   creates no token, leaves the lexer in its context, and appends exactly `v` to
+   the content:
+
+   ```
+   EncOk s0 enc v :=  ∀ T f acc,
+     run ⟨T, toMode s0 f acc⟩ (enc v) = ok ⟨T, toMode (after s0) f (v.reverse ++ acc)⟩
+   ```
+
+   For replacement tables the quantifier over infinitely many values reduces to
+   a finite check, proved once for every table (`encOkAs_of_tableCheckAt`): only
+   the characters that are special in the context and the characters the table
+   has an entry for need checking. Every other character is written as itself
+   and is not special, and since the context is `s0` again after each
+   character, the rest follows by induction over the value. A concrete table
+   therefore needs `decide`, not a proof of its own.
+4. **One site** (`Core.analyze`, `Core.analyze_sound`): the specification is a
+   template, constant text and holes with their guards. Lean runs the lexer over
+   the constant text and *computes* the context of each hole; the guard does not
+   say where it is. It then follows the constant text after the hole until the
+   token ends. The result is the skeleton: constant tokens, and hole tokens.
+5. **The main statement** (`Core.Spec.verdict_sound`; for SQL
+   `SiteSpec.verdict_sound`):
+
+   ```
+   s.verdict = .proved skel  →  AllAccepted s.holes vals  →
+     lexList L (render vals) = .ok (fill skel (normalizeAll s.holes vals))
+   ```
+
+   `skel` depends on the template only. For *every* value the guards let
+   through, the token sequence is the same: every constant token is unchanged,
+   and each value lies entirely inside the one token meant for it. The content
+   of that token is exactly the value, or, for a lossy table (`subst`), the
+   value with the declared replacements made.
+
+### Compared with the definitions in the literature
+
+- Su and Wassermann (POPL 2006) define injection on the **parse tree**: the
+  input must form one complete subtree. That needs the grammar of the output
+  language.
+- Ray and Ligatti (2012) define it **lexically**: input may end up in value
+  tokens only, never in code tokens.
+
+LangSec is close to the second and stricter: not only does no code token come
+from the input, the *whole* token sequence is fixed and each value stays in
+*its one* token. A value that splits a literal in two (`'a' 'b'`, which
+PostgreSQL concatenates) or only changes the content counts as a failure. The
+statement is static, about all values, not a run-time check of one query.
+
+### Why no parser is needed, and where that stops working
+
+If the token sequence is fixed up to the content of the hole tokens, every
+parser that looks only at token kinds and the constant tokens builds the same
+tree for every value. The statement is therefore a sufficient condition for
+confinement in the parse tree, *without knowing the grammar*. That matters
+because many output languages have no parser at hand: a lexer is much smaller
+and more stable than a grammar, and it can be tested against the real system as
+a black box, by sending values through and observing them (`SELECT '<text>'`,
+`printargs`, html5lib; see §6), without that system's parser.
+
+The condition fails where a later stage interprets the *content* of a data
+token. These are the places where LangSec deliberately does not prove anything:
+
+- HTML: attribute values that are code again by their attribute name (`onclick`,
+  `style`, `href`/`src` with an open scheme). The tree builder also looks at
+  content in places: whether text inside `<table>` is only whitespace decides
+  foster parenting. The statement is about tokens, not about the DOM.
+- Shell: whether a program runs its argument as code (`sh -c`, `eval`,
+  `find -exec`) or reads it as an option (`-rf`).
+- SQL: `%` and `_` stay wildcards in `LIKE`; dynamic SQL (`EXECUTE`) evaluates
+  the content again.
+
+### Where the lexer models come from
+
+There are no models of Java, Python or TypeScript. The lexer models describe the
+**output languages**, and were written by hand for this package from their
+specifications:
+
+| Model | File | Source |
+|---|---|---|
+| SQL, PostgreSQL and MySQL dialects | `LangSec/Sql/Lexer.lean` | the lexical-structure chapters of the manuals |
+| Shell (`sh -c`) | `LangSec/Shell/Lexer.lean` | POSIX Shell Command Language, token recognition |
+| HTML | `LangSec/Html/Lexer.lean` | WHATWG HTML Standard, §13.2.5 "Tokenization" |
+
+They are neither derived automatically nor built on a verified library, and
+they cover only what holes in data positions need. Being hand-written, they are
+in the trusted base (§6) and are compared with the real systems in CI.
+
+The program side is not formalised at all: an agent reads the code and writes
+one specification per site (§5). A model of the programming language would not
+help much here; one would need its semantics, to know which string is built
+where, including data flow, loops and library calls.
+
+### Compromises
+
+1. **A model, not the real system.** The proof is about the Lean lexer model,
+   for the settings it assumes; that it matches the real system is tested, not
+   proved (§6).
+2. **Program to model.** The template and the encoders are translated by an
+   agent; data flow, loops and conditional building are not modelled. That a
+   table matches the real function is tested (difftest), not proved; for the
+   OWASP Java Encoder and Spring's `HtmlUtils` exhaustively over all code
+   points, which still assumes they work character by character.
+3. **Characters.** Values are Unicode scalar values: no lone surrogates, no
+   bytes or character sets (no multibyte attacks), and in HTML no NUL or CR.
+4. **Only some hole positions.** One hole per token, in data positions only.
+   Identifiers, `ORDER BY` columns and shell command names are not proved. The
+   method is sound but not complete: *not proved* does not mean vulnerable, and
+   a counterexample is one in the model, which can be harmless (a value that is
+   only changed, not injected).
+5. **Lossy encoders.** With `subst` the content equals the value with the
+   declared single-character replacements, not the value itself.
+6. **Assumed, not proved:** parameterised queries are safe in the driver.
+7. **Trust in Lean.** The proofs use the standard axioms only (`axiom-audit`).
+   `lake exe check` computes the verdict by *running* `verdict` as a program
+   (`Environment.evalConst`), not in the kernel, so it also trusts Lean's
+   interpreter and compiler. A kernel-checked statement for one site comes from a theorem
+   proved by `decide`, as `userLookup_safe` in `LangSec/Examples/Sites.lean`.
+
 ## 3. Scope of v1
 
 - **Target language: SQL first.** Later targets, in this order: shell argv,
@@ -135,6 +266,8 @@ by the agent in the target language and proved via their Lean model.
 
 - That the agent translated the code correctly. Mitigated, not proved, by the
   differential test.
+- That `lake exe check` computes `verdict` correctly: it runs it as a program,
+  not in the kernel (§2a).
 - That the Lean lexer model matches the real database. Checked by tests taken
   from the documentation, by review, and in CI against PostgreSQL 17 and MySQL
   8.4 (`lake exe db-cases`, `scripts/test-databases.sh`): string literals
