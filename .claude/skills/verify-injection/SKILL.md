@@ -225,8 +225,10 @@ Ready-made guards for common library functions:
 Use the one for the function the code calls, even where another would also be
 safe. An escaper that replaces some characters instead of escaping them (OWASP
 writes a space for control characters) lists them in the table's `subst`
-(`{ entries := ..., subst := [(c, ' ')] }`); the proved site then reads the value
-back with these replacements.
+(`{ entries := ..., subst := [(c, [' '])] }`), with the text the output is read back as:
+`(c, [])` for a character that is dropped, `('ü', "ue".toList)` for a transliteration. The
+proved site then reads the value back with these replacements. Say so in the report: two
+different values can become the same.
 
 ### PHP
 

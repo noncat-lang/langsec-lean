@@ -12,6 +12,7 @@ import Nonject.Fmt.Blocks
   with the `csv` module.
 * Separators of several characters: `", ".join(...)` read with `split(", ")`, and
   `"--"`, a separator that overlaps itself: a value ending in `-` moves the split.
+* `Content-Disposition: attachment; filename="..."`: an encoder that drops characters.
 -/
 
 namespace Nonject.Examples.AdHoc
@@ -214,5 +215,79 @@ def reportLineNoContract : SiteSpec where
   fmt := (Py.split ';').format
   parts := [.hole .raw, ";", .hole .raw]
   contract := .none "written for a third party; no reader in the code, no format agreed"
+
+/-! ## `Content-Disposition` -/
+
+private def controls : List Char := (List.range 32).map Char.ofNat ++ ['\x7f']
+
+/-- A `Content-Disposition` header value: the type, then parameters `; name=value`. A value
+is a token or a quoted string, where `\c` stands for `c` (RFC 9110, sections 5.6.2 to
+5.6.6). Fails closed on control characters and on what the grammar does not allow. -/
+def contentDisposition : Desc where
+  name := "Content-Disposition"
+  states := #[
+    -- 0
+    { name := "start", kind := some "type", hole := false,
+      rules := [(token, .go [] .keep 1)], dflt := .fail "not a token", atEnd := .fail "no type" },
+    -- 1
+    { name := "type", kind := some "type", hole := false,
+      rules := [(token, .go [] .keep 1), ([';'], .close 2)], dflt := .fail "not a token" },
+    -- 2
+    { name := "semicolon", hole := false,
+      rules := [([';'], .go [] .drop 3)], dflt := .fail "internal", atEnd := .fail "internal" },
+    -- 3
+    { name := "before a name", kind := some "name", hole := false,
+      rules := [([' '], .go [] .drop 3), (token, .go [] .keep 4)],
+      dflt := .fail "not a token", atEnd := .fail "no parameter" },
+    -- 4
+    { name := "name", kind := some "name", hole := false,
+      rules := [(token, .go [] .keep 4), (['='], .close 5)],
+      dflt := .fail "not a token", atEnd := .fail "a parameter without a value" },
+    -- 5
+    { name := "equals sign", hole := false,
+      rules := [(['='], .go [] .drop 6)], dflt := .fail "internal", atEnd := .fail "internal" },
+    -- 6
+    { name := "before a value", kind := some "value", hole := false,
+      rules := [(['"'], .go [] .drop 8), (token, .go [] .keep 7)],
+      dflt := .fail "not a token", atEnd := .fail "a parameter without a value" },
+    -- 7
+    { name := "token value", kind := some "value", hole := false,
+      rules := [(token, .go [] .keep 7), ([';'], .close 2)], dflt := .fail "not a token" },
+    -- 8
+    { name := "quoted string", kind := some "value",
+      rules := [(['"'], .close 10), (['\\'], .go [] .drop 9), (controls, .fail "a control character")],
+      dflt := .go [] .keep 8, atEnd := .fail "no closing quote" },
+    -- 9
+    { name := "quoted pair", kind := some "value", hole := false,
+      rules := [(controls, .fail "a control character")],
+      dflt := .go [] .keep 8, atEnd := .fail "no closing quote" },
+    -- 10
+    { name := "closing quote", hole := false,
+      rules := [(['"'], .go [] .drop 11)], dflt := .fail "internal", atEnd := .fail "internal" },
+    -- 11
+    { name := "after a quoted string", hole := false,
+      rules := [([';'], .go [] .drop 3)], dflt := .fail "text after a quoted string",
+      atEnd := .drop [] } ]
+where
+  token := "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".toList
+
+/-- `"attachment; filename=\"" + name + "\""`. -/
+def downloadRaw : SiteSpec where
+  name := "Content-Disposition, file name as it is"
+  fmt := contentDisposition.format
+  parts := ["attachment; filename=\"", .hole .raw, "\""]
+
+/-- How Spring's `ContentDisposition` writes a file name: `"` and `\` escaped, control
+characters dropped. -/
+def dropControls : Table where
+  entries := [('"', "\\\"".toList), ('\\', "\\\\".toList)] ++ controls.map (·, [])
+  subst := controls.map (·, [])
+
+/-- `ContentDisposition.attachment().filename(name).build().toString()` (Spring): the
+file name is read back without its control characters. -/
+def downloadDropControls : SiteSpec where
+  name := "Content-Disposition, control characters dropped"
+  fmt := contentDisposition.format
+  parts := ["attachment; filename=\"", .hole (.table dropControls), "\""]
 
 end Nonject.Examples.AdHoc

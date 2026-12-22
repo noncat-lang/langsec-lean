@@ -1,4 +1,5 @@
 import Nonject
+import Nonject.Examples.AdHoc
 
 /-!
 # Model of `tests/consumer/spring/` (a Spring Boot app)
@@ -19,6 +20,11 @@ Tomcat then reads (`Blocks.Url.refPathParams`):
 
 * `imageUrl`: counterexample (`;` stays, and Tomcat and Spring read what follows it as
   parameters of the segment: `/img/x;y.png` is the file `x`).
+
+`attachment` builds a `Content-Disposition` header with Spring's `ContentDisposition`:
+
+* `attachment`: proved. Control characters are dropped, so the file name is read back
+  without them.
 -/
 
 namespace Consumer.Spring
@@ -59,5 +65,10 @@ def imageUrl : Fmt.SiteSpec where
   name := "spring: ShopController.imageUrl"
   fmt := Blocks.Url.refPathParams.format
   parts := ["/img/", .hole Blocks.Url.springEncodePathSegment, ".png"]
+
+def attachment : Fmt.SiteSpec where
+  name := "spring: ShopController.attachment"
+  fmt := Examples.AdHoc.contentDisposition.format
+  parts := ["attachment; filename=\"", .hole (.table Examples.AdHoc.dropControls), "\""]
 
 end Consumer.Spring

@@ -26,3 +26,5 @@ lines and answers with the text the program builds. Sites made for these tests a
 | `word_regex.py` | `re.fullmatch(r"[\w\-_()]+", s)` | the model accepts more: only with `--superset` |
 | `site_extract.py` | a MySQL query with a checked name and a string (whole site) | yes, with `--superset`; not the model with a part of the query |
 | `site_search_link.py` | a link with a nested URL (whole site) | yes; not with `swapped`, which writes the values in the other order |
+| `drop_controls.py` | escapes `"` and `\`, drops control characters | yes; not with `keep-tab` |
+| `content_disposition_reader.py` | a strict reader of `Content-Disposition` values (consumer) | yes |

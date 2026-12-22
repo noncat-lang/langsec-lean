@@ -43,8 +43,8 @@ open Lean Nonject
 
 def str (cs : List Char) : String := String.ofList cs
 
-/-- The replacements a lossy codec makes: `(c, d)`, `c` is read back as `d`. -/
-def substs : Core.Codec → List (Char × Char)
+/-- The replacements a lossy codec makes: `(c, d)`, `c` is read back as the text `d`. -/
+def substs : Core.Codec → List (Char × List Char)
   | .table t => t.subst
   | .comp i o => substs i ++ o.subst
   | .after k o => substs k ++ substs o
@@ -112,7 +112,11 @@ def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report
             let cs := (ps.filter (·.2 == d)).map Prod.fst
             let shown := ", ".intercalate ((cs.take 3).map fun c => toString (repr c))
             let more := if cs.length > 3 then s!" and {cs.length - 3} more" else ""
-            s!"{shown}{more} read back as {repr d}"
+            let how := match d with
+              | [] => "dropped"
+              | [x] => s!"read back as {repr x}"
+              | d => s!"read back as {repr (str d)}"
+            s!"{shown}{more} {how}"
           some s!"hole {h.idx} is lossy: {"; ".intercalate groups}"
       let notes := assumed ++ lossy ++ opaques ++ nested
       { base with

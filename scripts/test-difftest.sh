@@ -50,6 +50,7 @@ expect_consumer() {
 expect_consumer 0 Nonject.Examples.AdHoc Nonject.Examples.AdHoc.vlsReader vls_reader.py
 expect_consumer 1 Nonject.Examples.AdHoc Nonject.Examples.AdHoc.vlsReader vls_reader_no_hex.py
 expect_consumer 0 Nonject.Fmt.Blocks Nonject.Fmt.Blocks.Py.csvReader py_csv_reader.py
+expect_consumer 0 Nonject.Examples.AdHoc Nonject.Examples.AdHoc.contentDisposition content_disposition_reader.py
 
 # Any options and arguments: the exit code, and a text in the output.
 expect_run() {
@@ -78,6 +79,11 @@ expect_run 1 "see --superset" $t $t.extract 0 -- python3 tests/difftest/word_reg
 expect_run 0 "accepted only by the model" --superset $t $t.extract 0 -- python3 tests/difftest/word_regex.py
 expect_run 1 "MISMATCH" --superset $spec 1 -- python3 tests/difftest/digits_isdigit.py
 expect_run 1 "MISMATCH" --superset $spec 0 -- python3 tests/difftest/quote_doubling_first_only.py
+
+# An encoder that drops characters.
+download="Nonject.Examples.AdHoc Nonject.Examples.AdHoc.downloadDropControls 0"
+expect_run 0 ", 0 mismatches" $download -- python3 tests/difftest/drop_controls.py
+expect_run 1 "MISMATCH" $download -- python3 tests/difftest/drop_controls.py keep-tab
 
 # Whole sites: the constant text and the order of the holes are compared too.
 expect_run 0 ", 0 mismatches" --site --superset $t $t.extract -- python3 tests/difftest/site_extract.py

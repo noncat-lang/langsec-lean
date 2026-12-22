@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Integration test with a Spring Boot app (tests/consumer/spring) that builds HTML
-# with + and HtmlUtils.htmlEscape, and a URL path with UriUtils.encodePathSegment.
+# with + and HtmlUtils.htmlEscape, a URL path with UriUtils.encodePathSegment, and a
+# header with ContentDisposition.
 # Checks the verdicts of its model (tests/consumer/Consumer/Spring.lean), difftests
-# HtmlUtils and UriUtils against their tables, then starts the app and sends real
+# HtmlUtils, UriUtils and ContentDisposition against their tables, then starts the app and sends real
 # requests:
 #
 # * each counterexample, sent to its endpoint, must give the text lake exe check
@@ -34,7 +35,7 @@ import json, sys
 got = {r["decl"].split(".")[-1]: r["status"] for r in json.loads(sys.argv[1])}
 expected = {"greeting": "proved", "review": "proved", "product": "proved",
             "comment": "counterexample", "badge": "counterexample", "website": "not-proved",
-            "imageUrl": "counterexample"}
+            "imageUrl": "counterexample", "attachment": "proved"}
 if got != expected:
     print(f"FAIL check Consumer.Spring: {got}, expected {expected}")
     sys.exit(1)
@@ -53,6 +54,9 @@ expect review 0 htmlEscapeUtf8
 expect product 0 htmlEscape
 expect product 1 htmlEscape
 expect imageUrl 0 encodePathSegment
+lake exe difftest --site --max-mismatches 1 Consumer.Spring Consumer.Spring.attachment -- \
+  java -cp "$cp" example.Adapter attachment >/dev/null 2>&1 \
+  || { echo "FAIL difftest --site attachment against ContentDisposition"; fail=1; }
 
 cases=$(mktemp)
 (cd "$root" && lake exe block-cases --count 200 --seed 1) > "$cases" \

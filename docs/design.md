@@ -295,8 +295,12 @@ A table maps characters to replacement text. Safety is proved *once*, for every
 table and every context (`Core.Context.encOkAs_of_tableCheckAt`): only the
 characters that are special in the context and those the table lists need
 checking. A table may declare lossy replacements (`subst`: `c` is written so
-that it reads back as `d`, as the OWASP Java Encoder does for control
-characters); the leaf then holds the value with these replacements.
+that it reads back as the text `d`): the OWASP Java Encoder writes a space for control
+characters, Spring's `ContentDisposition` drops them (`d` is empty), and a transliteration
+writes `ue` for `ü`. The leaf then holds the value with these replacements. A value of
+dropped characters alone is written as nothing. The check sees that, because it follows the
+sub-mode the value ends in: where an empty value means something else (Java's `split`
+drops an empty last field), the site is not proved.
 
 A table lists finitely many characters. Python's `json.dumps(s)` (the default
 `ensure_ascii=True`) writes *every* character outside ASCII as an escape
@@ -683,6 +687,9 @@ undoes it before it reads the script.
   comparison with PHP takes it out and asks a real shell that both texts mean the same.
 * **PHP and locales**: `escapeshellarg` in the locale `C` drops bytes outside ASCII; the
   guard describes a UTF-8 locale. `fgetcsv` is modelled for ASCII white space.
+* **Lossy encoders without a list**: a rule that replaces characters nobody can list (Spring's
+  `ContentDisposition.filename(s, UTF_8)` decomposes characters outside ASCII and writes `_`
+  for the rest) cannot be said with `subst`, which lists each character.
 * **The catalogue is small**: coreutils lines and NUL records, Python `split`,
   `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`, the PHP
   functions above, JSON

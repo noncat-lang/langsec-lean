@@ -1,6 +1,9 @@
 package example;
 
 import java.nio.charset.StandardCharsets;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -10,7 +13,8 @@ import org.springframework.web.util.UriUtils;
 
 /**
  * Builds HTML with + and Spring's HtmlUtils, the way many controllers do; and a URL path
- * with UriUtils.encodePathSegment, which the app then serves itself.
+ * with UriUtils.encodePathSegment, which the app then serves itself; and a header with
+ * ContentDisposition.
  */
 @RestController
 public class ShopController {
@@ -50,6 +54,18 @@ public class ShopController {
   @GetMapping(value = "/imgurl", produces = "text/plain")
   public String imageUrl(@RequestParam String name) {
     return "/img/" + UriUtils.encodePathSegment(name, StandardCharsets.UTF_8) + ".png";
+  }
+
+  @GetMapping(value = "/invoice", produces = "text/plain")
+  public ResponseEntity<String> invoice(@RequestParam String name) {
+    return ResponseEntity.ok()
+        .header(HttpHeaders.CONTENT_DISPOSITION, attachment(name))
+        .body("invoice");
+  }
+
+  /** The header for a download with the file name NAME. */
+  static String attachment(String name) {
+    return ContentDisposition.attachment().filename(name).build().toString();
   }
 
   /** The image file the app would serve for /img/FILE: the file name as Spring reads it. */
