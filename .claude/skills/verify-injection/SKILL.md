@@ -93,8 +93,15 @@ Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
 | lines (`wc -l`, `while read -r`) | `Blocks.Coreutils.lines` |
 | NUL-terminated records (`find -print0`, `xargs -0`) | `Blocks.Coreutils.nulRecords` |
 | Python `s.split(c)`, `s.split()`, `s.splitlines()` | `Blocks.Py.split c`, `Blocks.Py.splitWs`, `Blocks.Py.splitlines` |
+| Python `s.split(sep)`, a separator of several characters (`", "`) | `Blocks.Py.splitOn sep` |
 | Python `csv.reader` (default dialect) | `Blocks.Py.csvReader` |
 | Java `s.split(c)` (drops trailing empty fields) | `Blocks.Java.split c` |
+| Java `s.split(sep)`, several characters, no regex metacharacters | `Blocks.Java.splitOn sep` |
+
+For a check `sep not in field` (or `!field.contains(sep)`) use the validator
+`Blocks.without sep`, with `Blocks.withoutNonEmpty sep` if the field must also be
+non-empty. A separator that overlaps itself (`--`) needs more than that: a field
+ending in `-` moves the split, and the check finds it.
 
 Blocks are named per runtime because the same operation differs
 (`"a,,".split(",")` is three fields in Python, one in Java). Every block is

@@ -69,6 +69,25 @@ def cxMarked (s : SiteSpec) : Bool :=
 #guard status javaJoinChecked == "counterexample"
 #guard cxValue javaJoinChecked == some ""
 #guard status javaJoinNonEmpty == "proved"
+-- Separators of several characters: the blocks, after `normalize`.
+def fieldsOf (D : Desc) (t : String) : Option (List String) :=
+  match Core.Lexer.lexList D.lexer t.toList with
+  | .ok ts => some ((D.normalize ts).map fun tk => String.ofList tk.text)
+  | .error _ => none
+
+#guard fieldsOf (Py.splitOn ", ") "a, b,, c, " == some ["a", "b,", "c", ""]
+#guard fieldsOf (Py.splitOn "aab") "xaaabyaab" == some ["xa", "y", ""]
+#guard fieldsOf (Py.splitOn "--") "a---b" == some ["a", "-b"]
+#guard fieldsOf (Java.splitOn ", ") "a, b, , " == some ["a", "b"]
+#guard fieldsOf (Java.splitOn ", ") "a, ," == some ["a", ","]
+#guard (avoiding ", ").accepts "a,b c,".toList && !(avoiding ", ").accepts "a, b".toList
+#guard !(nonEmptyOf (avoiding ", ")).accepts [] && (nonEmptyOf (avoiding ", ")).accepts [',']
+-- The verdicts.
+#guard status pyJoinCommaSpaceRaw == "counterexample"
+#guard status pyJoinCommaSpace == "proved"
+#guard status javaJoinCommaSpace == "proved"
+#guard status pyJoinDashes == "counterexample"
+#guard (cxValue pyJoinDashes).any (·.toList.getLast? == some '-')
 #guard status pyCsvRow == "proved"
 #guard status pyCsvRows == "proved"
 #guard status pyCsvOneField == "proved"

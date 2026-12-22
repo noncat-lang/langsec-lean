@@ -14,7 +14,8 @@ the real functions, one JSON object per line:
 * `{"block": id, "text": t, "expect": [[kind, content], ...]}`: the block's tokens
   for `t`, after the block's `normalize`; `"expect": "reject"` if the block rejects
   `t` (such cases are only counted: the model fails closed);
-* `{"encoder": id, "value": v, "expect": e}`: the text the guard writes for `v`.
+* `{"encoder": id, "value": v, "expect": e}`: the text the guard writes for `v`;
+* `{"validator": id, "value": v, "expect": b}`: whether the guard lets `v` through.
 
 `scripts/test-blocks.py` runs each case against the real function (Python, Java,
 `wc -l`, `ls -b`). The texts are every string up to length 4 over a small alphabet of
@@ -34,6 +35,12 @@ def blocks : List (String × Desc × List Char) :=
    ("py.splitlines", Py.splitlines, ['\n', '\r', 'a', '\x0b', '\u2028', '\x1f']),
    ("py.csv", Py.csvReader, [',', '"', '\n', '\r', 'a']),
    ("java.split,", Java.split ',', [',', 'a', ' ']),
+   ("py.split[, ]", Py.splitOn ", ", [',', ' ', 'a']),
+   ("py.split[--]", Py.splitOn "--", ['-', 'a']),
+   ("py.split[aab]", Py.splitOn "aab", ['a', 'b', 'x']),
+   ("java.split[, ]", Java.splitOn ", ", [',', ' ', 'a']),
+   ("java.split[--]", Java.splitOn "--", ['-', 'a']),
+   ("java.split[aab]", Java.splitOn "aab", ['a', 'b', 'x']),
    ("json", Json.document, ['[', ']', '{', '}', '"', ',', ':', '1', '\\', ' '])]
 
 /-- Texts for the JSON block beyond the generated ones: escapes, numbers, deep nesting. -/
@@ -72,6 +79,15 @@ def encoders : List (String × Fmt.Guard) :=
    ("py.json.dumps", Json.pyDumps), ("py.json.dumps.ascii", Json.pyDumpsAscii),
    ("js.stringify", Json.jsStringify)]
 
+/-- The validators under test: whether they let a value through. -/
+def validators : List (String × Fmt.Guard) :=
+  [", ", "--", "aab", "abab"].flatMap fun sep =>
+    [(s!"py.notin[{sep}]", without sep), (s!"py.notin+[{sep}]", withoutNonEmpty sep)]
+
+def valCase (id : String) (g : Fmt.Guard) (v : List Char) : Json :=
+  Json.mkObj [("validator", Json.str id), ("value", Json.str (String.ofList v)),
+    ("expect", Json.bool (g.branchFor v).isSome)]
+
 def encCase (id : String) (g : Fmt.Guard) (v : List Char) : Option Json :=
   if (g.branchFor v).isSome then
     some (Json.mkObj [("encoder", Json.str id), ("value", Json.str (String.ofList v)),
@@ -105,6 +121,10 @@ def cases (seed : UInt64) (count : Nat) : List Json := Id.run do
     for v in values do
       if v.all (· != '\x00') then
         if let some j := encCase id g v then out := out.push j
+  let sepValues := values ++ (allStrings [',', ' ', '-', 'a', 'b'] 5).eraseDups
+  for (id, g) in validators do
+    for v in sepValues do
+      out := out.push (valCase id g v)
   return out.toList
 
 def parseArgs : List String → Nat × UInt64 → Except String (Nat × UInt64)

@@ -22,6 +22,77 @@ open LangSec.Core LangSec.Encoder LangSec.Fmt.Desc
 
 private def eor : Tok := ⟨"eor", []⟩
 
+/-! ## Separators of several characters
+
+`split(sep)` in Python and Java finds the separators from left to right, without
+overlaps. The blocks follow how much of `sep` the end of the field so far matches (as
+in Knuth–Morris–Pratt): the characters go into the field as they come, and a complete
+separator ends it. A field's content is then the field, followed by `sep` without its
+last character; `normalize` takes that off again, so it shows what `split` returns. -/
+
+/-- The length of the longest proper prefix of `sep` that ends `t`. -/
+def sepOverlap (sep t : List Char) : Nat :=
+  ((List.range (t.length + 1)).reverse.find? fun k =>
+    k < sep.length && t.drop (t.length - k) == sep.take k).getD 0
+
+/-- After `j` characters of `sep`, the character `c`: `none` if it completes the
+separator, else how many characters of `sep` the field then ends with. -/
+def sepNext (sep : List Char) (j : Nat) (c : Char) : Option Nat :=
+  if j + 1 = sep.length ∧ sep[j]? = some c then none
+  else some (sepOverlap sep (sep.take j ++ [c]))
+
+/-- `star`, without the trivial cases. -/
+private def mkStar : Regex → Regex
+  | .empty | .eps => .eps
+  | r => .star r
+
+/-- The texts that do not contain `sep` (non-empty): the separator automaton with the
+complete separator as the only rejecting step, turned into an expression by
+eliminating its states. A validator for fields that may hold parts of the separator,
+but not all of it (`assert ", " not in name`). -/
+def avoiding (sep : String) : Regex := Id.run do
+  let s := sep.toList
+  let n := s.length
+  let others : Regex := .cls (.noneOf s.eraseDups)
+  -- `R[i][j]`: the steps from state `i` to `j`; state `n` is the end.
+  let mut R : Array (Array Regex) := Array.replicate (n + 1) (Array.replicate (n + 1) .empty)
+  for i in [0:n] do
+    for c in s.eraseDups do
+      if let some j := sepNext s i c then
+        R := R.modify i (·.modify j (Regex.mkAlt · (.chr c)))
+    R := R.modify i (·.modify 0 (Regex.mkAlt · others))
+    R := R.modify i (·.set! n .eps)
+  -- Eliminate the states `n - 1` down to `1`.
+  for k' in [0:n - 1] do
+    let k := n - 1 - k'
+    let loop := mkStar R[k]![k]!
+    let keep := (List.range k) ++ [n]
+    for i in keep do
+      for j in keep do
+        R := R.modify i (·.set! j
+          (Regex.mkAlt R[i]![j]! (Regex.mkSeq R[i]![k]! (Regex.mkSeq loop R[k]![j]!))))
+  return Regex.mkSeq (mkStar R[0]![0]!) R[0]![n]!
+
+/-- The non-empty texts `r` matches. -/
+def nonEmptyOf (r : Regex) : Regex :=
+  let cs := r.mentioned.eraseDups
+  let others := match Core.Context.fresh cs with
+    | some y => Regex.mkSeq (.cls (.noneOf cs)) (r.deriv y)
+    | none => .empty
+  (cs.map fun c => Regex.mkSeq (.chr c) (r.deriv c)).foldr Regex.mkAlt others
+
+/-- The value does not contain `sep`. -/
+def without (sep : String) : Guard := .regex (avoiding sep)
+
+/-- The value is not empty and does not contain `sep`. -/
+def withoutNonEmpty (sep : String) : Guard := .regex (nonEmptyOf (avoiding sep))
+
+/-- Takes the start of the separator (`k` characters) off every field but the last. -/
+def stripSep (k : Nat) (ts : List Tok) : List Tok :=
+  if k = 0 then ts else
+  ts.zipIdx.map fun (t, i) =>
+    if i + 1 < ts.length then { t with text := t.text.take (t.text.length - k) } else t
+
 namespace Coreutils
 
 /-- Newline-terminated lines, as `wc -l` counts them and `while IFS= read -r line`
@@ -95,6 +166,26 @@ def split (sep : Char) : Desc where
       dflt := .go [] .keep 0 },
     { name := "separator", rules := [([sep], .go [] .drop 0)],
       dflt := .fail "internal", hole := false } ]
+
+/-- `text.split(sep)` with a separator of one or more characters (`", "`): like
+`split`; a field's token holds the start of the separator after it, which
+`normalize` takes off. -/
+def splitOn (sep : String) : Desc :=
+  let s := sep.toList
+  let n := s.length
+  { name := s!"python str.split({repr sep})"
+    states := ((List.range n).map (fun j =>
+      ({ name := if j = 0 then "field" else s!"field, ending with {j} characters of the separator",
+         kind := some "field",
+         rules := s.eraseDups.map fun c =>
+           ([c], match sepNext s j c with
+             | none => .close n
+             | some j' => .go [] .keep j'),
+         dflt := .go [] .keep 0 } : StateD)) ++
+      [({ name := "separator", rules := [(s.getLast?.toList, .go [] .drop 0)],
+          dflt := .fail "internal", hole := false } : StateD)]).toArray
+    attacks := [sep, "a" ++ sep ++ "b"]
+    normalize := stripSep (n - 1) }
 
 /-- `text.split()`: runs of whitespace separate fields; leading and trailing
 whitespace give no field. -/
@@ -206,6 +297,32 @@ def split (sep : Char) : Desc where
     { name := "separator", rules := [([sep], .go [] .drop 0)],
       dflt := .fail "internal", hole := false } ]
   normalize := splitResult
+
+/-- `text.split(sep)` with a separator of two or more characters that holds no
+regular-expression metacharacter (or `Pattern.quote(sep)`): like `split`. The state
+says whether the field has content beyond the start of a separator, and how much of
+the separator its end matches. A field that is empty when the separator completes is
+a token of kind `empty`. -/
+def splitOn (sep : String) : Desc :=
+  let s := sep.toList
+  let n := s.length
+  let idx (started : Bool) (j : Nat) : Nat := (if started then n else 0) + j
+  let st (started : Bool) (j : Nat) : StateD :=
+    { name := (if started then "field" else "field start") ++
+        (if j = 0 then "" else s!", ending with {j} characters of the separator"),
+      -- Only the start of a separator so far: if the input ends, that is the field.
+      kind := some (if started || j > 0 then "field" else "empty"),
+      rules := s.eraseDups.map fun c =>
+        ([c], match sepNext s j c with
+          | none => if started then .close (2 * n) else .emit (some "empty") [] (2 * n)
+          | some j' => .go [] .keep (idx (started || decide (j' < j + 1)) j')),
+      dflt := .go [] .keep (idx true 0) }
+  { name := s!"java String.split({repr sep})"
+    states := ((List.range n).map (st false) ++ (List.range n).map (st true) ++
+      [({ name := "separator", rules := [(s.getLast?.toList, .go [] .drop 0)],
+          dflt := .fail "internal", hole := false } : StateD)]).toArray
+    attacks := [sep, "a" ++ sep ++ "b", "a" ++ sep]
+    normalize := fun ts => splitResult (stripSep (n - 1) ts) }
 
 end Java
 

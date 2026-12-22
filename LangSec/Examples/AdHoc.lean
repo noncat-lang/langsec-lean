@@ -10,6 +10,8 @@ import LangSec.Fmt.Blocks
   header of a directory `a`. The fix escapes it as `\:`.
 * CSV written with `",".join(...)` and read with `split(",")` in Python and Java, and
   with the `csv` module.
+* Separators of several characters: `", ".join(...)` read with `split(", ")`, and
+  `"--"`, a separator that overlaps itself: a value ending in `-` moves the split.
 -/
 
 namespace LangSec.Examples.AdHoc
@@ -141,6 +143,34 @@ def javaJoinNonEmpty : SiteSpec where
   name := "java: String.join / split(','), non-empty fields"
   fmt := (Java.split ',').format
   parts := [.join "," [.hole noCommaNonEmpty] (nonEmpty := true)]
+
+/-! ## Separators of several characters -/
+
+/-- `", ".join(names)`, read with `split(", ")` (Python). -/
+def pyJoinCommaSpaceRaw : SiteSpec where
+  name := "python: ', '.join / split(', ')"
+  fmt := (Py.splitOn ", ").format
+  parts := [.join ", " [.hole .raw] (nonEmpty := true)]
+
+/-- The same, with names checked for `", "` (`,` and ` ` alone are allowed). -/
+def pyJoinCommaSpace : SiteSpec where
+  name := "python: ', '.join / split(', '), names without ', ', non-empty list"
+  fmt := (Py.splitOn ", ").format
+  parts := [.join ", " [.hole (without ", ")] (nonEmpty := true)]
+
+/-- `String.join(", ", names)`, read with `split(", ")` (Java), non-empty names. -/
+def javaJoinCommaSpace : SiteSpec where
+  name := "java: String.join / split(', '), non-empty names without ', '"
+  fmt := (Java.splitOn ", ").format
+  parts := [.join ", " [.hole (withoutNonEmpty ", ")] (nonEmpty := true)]
+
+/-- `"--".join(parts)`, read with `split("--")`, parts checked for `--`: the separator
+overlaps itself, so a part ending in `-` moves the split (`"a-" + "--" + "b"` splits as
+`a`, `-b`). -/
+def pyJoinDashes : SiteSpec where
+  name := "python: '--'.join / split('--'), parts without '--'"
+  fmt := (Py.splitOn "--").format
+  parts := [.join "--" [.hole (without "--")] (nonEmpty := true)]
 
 /-- `csv.writer(f).writerow([name, email])`, read with `csv.reader`. -/
 def pyCsvRow : SiteSpec where
