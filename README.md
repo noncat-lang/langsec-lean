@@ -29,13 +29,14 @@ Status (design version 2, see `docs/design.md` §14):
   command lines, HTML, JSON (`json.loads`, `JSON.parse`), URLs (also nested in
   HTML `href`/`src`; variants for servers that decode `%2F` before they split the
   path or read `;` path parameters), `srcset`, coreutils lines and NUL
-  records, Python `split`, `splitlines` and `csv.reader`, Java `split`, with the
-  encoders of the same runtimes and libraries. A block is a pushdown automaton:
+  records, Python `split`, `splitlines` and `csv.reader`, Java `split`, PHP
+  `explode`, `preg_split` (character classes) and `fgetcsv`, with the encoders of the
+  same runtimes and libraries. A block is a pushdown automaton:
   nested comments and JSON nest to any depth;
 - `lake exe check`, `lake exe difftest` (encoders, validators and consumers),
   `lake exe axiom-audit`, and the case generators for the CI comparisons;
-- the agent skill `.claude/skills/verify-injection/`, demos in Python, Java and
-  TypeScript (`examples/`), and integration tests from other Lake projects
+- the agent skill `.claude/skills/verify-injection/`, demos in Python, Java,
+  TypeScript and PHP (`examples/`), and integration tests from other Lake projects
   (`tests/consumer/`, `tests/git-consumer/`, a Spring Boot app);
 - the version 1 models of SQL, the shell and HTML are test oracles only
   (`NonjectTest/Reference/`): `lake exe reference-compare` checks in CI that the
@@ -63,7 +64,7 @@ rev = "main"   # better: pin a commit
 `lake exe check` and `lake exe difftest` then work from that project.
 `tests/consumer/` is such a project, with Python, Java and TypeScript code that
 builds SQL, Java code that builds HTML with `+` (with a hand-written escaper, and
-with the OWASP Java Encoder), and their models; `scripts/test-consumer.sh` runs it
+with the OWASP Java Encoder), a PHP shop (templates, CSV, a shell command), and their models; `scripts/test-consumer.sh` runs it
 in CI. `scripts/test-spring.sh` adds a Spring Boot app (`tests/consumer/spring`)
 and sends it real requests: the counterexamples inject, the proved sites keep
 their structure, and Tomcat reads the paths of the URL block's cases as the block
@@ -177,6 +178,9 @@ The proofs are about the building blocks, so CI compares each with what it model
   blocks and their encoders against Python (`urllib.parse` for URLs, the HTML
   standard's srcset algorithm), Java, Node (its WHATWG `URL`), `wc -l` and `ls`
   (`lake exe block-cases`);
+- `scripts/test-php.sh`: the PHP blocks and guards against PHP (`mysqli` and
+  `PDO::quote` with MySQL and PostgreSQL; `--no-databases` skips those). CI runs it with
+  PHP 8.3 and the latest stable version;
 - `scripts/test-shells.sh`: the shell block against dash and bash;
 - `scripts/test-html.sh`: the HTML block against html5lib (`pip install html5lib`);
 - `scripts/test-databases.sh`: the SQL blocks against PostgreSQL, MySQL and SQLite (below);

@@ -1,6 +1,6 @@
 ---
 name: verify-injection
-description: Prove with Lean and the nonject package that the text a program builds from strings is free of injection, or find a concrete attack. Covers SQL, `sh -c` command lines and HTML, and ad hoc formats read back by other code (lines for `wc -l`, `",".join` read with `split(",")`, CSV, log lines, a hand-written reader). Use when asked to check existing code for SQL injection, command injection, XSS or broken record formats, or when writing new code that builds such text, in any language (Java, TypeScript, Python, ...).
+description: Prove with Lean and the nonject package that the text a program builds from strings is free of injection, or find a concrete attack. Covers SQL, `sh -c` command lines and HTML, and ad hoc formats read back by other code (lines for `wc -l`, `",".join` read with `split(",")`, CSV, log lines, a hand-written reader). Use when asked to check existing code for SQL injection, command injection, XSS or broken record formats, or when writing new code that builds such text, in any language (Java, TypeScript, Python, PHP, ...).
 ---
 
 # Verify the text a program builds with nonject
@@ -23,7 +23,8 @@ written by you.
 ## 1. Find the sites and their consumers
 
 Find every place where text is built from values: `+`, `format`, f-strings,
-templates, `join`, `StringBuilder`. For each site note:
+templates, `join`, `StringBuilder`; in PHP `.`, `"...$x..."`, `sprintf`, `implode` and
+`<?= ... ?>`. For each site note:
 
 - the constant text, character for character, including spaces, quotes and
   newlines;
@@ -34,7 +35,7 @@ templates, `join`, `StringBuilder`. For each site note:
   - a target system: PostgreSQL, MySQL, SQLite, a shell (`sh -c`, `os.system`,
     `shell=True`, `child_process.exec`), a browser;
   - other code of this or another program: `split`, `splitlines`, `csv.reader`,
-    a loop over lines, `wc -l`, `xargs -0`, a hand-written parser;
+    `explode`, `fgetcsv`, a loop over lines, `wc -l`, `xargs -0`, a hand-written parser;
   - nobody visible: a file or a message for a third party.
 
 **Look for test code** that reads the output (round-trip tests, fixtures,
@@ -65,7 +66,7 @@ name = "Model"
 
 Run `lake update` once, then put the specifications in modules of `Model`.
 `tests/consumer/` in the nonject repository is a complete example for Python,
-Java and TypeScript code; `examples/lean/Demo/` and `Nonject/Examples/` have more.
+Java, TypeScript and PHP code; `examples/lean/Demo/` and `Nonject/Examples/` have more.
 
 ```lean
 import Nonject
@@ -89,7 +90,7 @@ Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
 | PostgreSQL, MySQL, SQLite | `Blocks.Sql.postgres`, `Blocks.Sql.mysql`, `Blocks.Sql.sqlite` |
 | `sh -c` command line (POSIX sh; dash and bash agree on it) | `Blocks.Sh.command` |
 | an HTML document or fragment (HTML5 tokenizer) | `Blocks.Html.document` |
-| JSON: Python `json.loads`, JavaScript `JSON.parse` | `Blocks.Json.document` |
+| JSON: Python `json.loads`, JavaScript `JSON.parse`, PHP `json_decode` | `Blocks.Json.document` |
 | a URL (a request URL; inside `href`/`src` as a nested site, see below) | `Blocks.Url.ref` |
 | a URL for a server that decodes the path before it splits it (`%2F` is `/`) | `Blocks.Url.refDecodedPath` |
 | a URL for a Java servlet container (Tomcat, Jetty: `;` starts path parameters) | `Blocks.Url.refPathParams` |
@@ -101,6 +102,9 @@ Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
 | Python `csv.reader` (default dialect) | `Blocks.Py.csvReader` |
 | Java `s.split(c)` (drops trailing empty fields) | `Blocks.Java.split c` |
 | Java `s.split(sep)`, several characters, no regex metacharacters | `Blocks.Java.splitOn sep` |
+| PHP `explode($sep, $s)`; with a limit `n` ≥ 1 | `Blocks.Php.explode sep`; `Blocks.Php.explodeLimit sep n` |
+| PHP `preg_split('/[,;]/', $s)`; `'/[\s,]+/'`; with `PREG_SPLIT_NO_EMPTY` | `Blocks.Php.pregSplitClass [',', ';']`; `Blocks.Php.pregSplitClass (Blocks.Php.spaces ++ [',']) (many := true)`; `Blocks.Php.pregSplitNoEmpty cs` |
+| PHP `fgetcsv`, `str_getcsv` with `escape: ''` | `Blocks.Php.fgetcsv sep`, `Blocks.Php.strGetcsv sep` |
 
 For a check `sep not in field` (or `!field.contains(sep)`) use the validator
 `Blocks.without sep`, with `Blocks.withoutNonEmpty sep` if the field must also be
@@ -196,6 +200,7 @@ Ready-made guards for common library functions:
   `Blocks.Url.javaUrlEncode` (`URLEncoder.encode(s, UTF_8)`),
   `Blocks.Url.springEncodePathSegment` (Spring's `UriUtils.encodePathSegment`, which
   leaves `;`);
+- PHP: see "PHP" below;
 - ad hoc: `Blocks.Coreutils.lsB` (`ls -b`), `Blocks.Py.csvField` and
   `Blocks.Py.csvOnlyField` (`csv.writer`).
 
@@ -204,6 +209,44 @@ safe. An escaper that replaces some characters instead of escaping them (OWASP
 writes a space for control characters) lists them in the table's `subst`
 (`{ entries := ..., subst := [(c, ' ')] }`); the proved site then reads the value
 back with these replacements.
+
+### PHP
+
+The guards are in `Blocks.Php` and named after what the function does. Look at the flags
+and at the oldest PHP version the project supports (`composer.json`):
+
+| The code | Guard |
+|---|---|
+| `htmlspecialchars($s)` since PHP 8.1; with `ENT_QUOTES`; Twig's `{{ }}` in HTML | `htmlspecialchars` |
+| `htmlspecialchars($s)` before PHP 8.1; with `ENT_COMPAT` | `htmlspecialcharsCompat` (`'` stays) |
+| with `ENT_NOQUOTES`; with `ENT_QUOTES` and `ENT_HTML5` | `htmlspecialcharsNoquotes`; `htmlspecialcharsHtml5` |
+| `htmlentities($s)` since PHP 8.1; with `ENT_QUOTES` | `htmlentities` |
+| `strip_tags($s)` | `stripTagsOutput`: no escaper, only the texts it can return |
+| `addslashes`, `mysqli_real_escape_string` (inside `'...'`) | `addslashes`, `mysqliRealEscapeString` |
+| `$pdo->quote($s)` (writes the quotes too) | `pdoQuoteMysql`; `pdoQuote` for PostgreSQL and SQLite |
+| `SQLite3::escapeString`, `pg_escape_string` | `sqliteEscapeString` |
+| `(int) $x`, `intval($x)`, `sprintf('%d', $x)` | `int` (may be negative) |
+| `ctype_digit($s)` | `ctypeDigit` |
+| `escapeshellarg($s)` | `escapeshellarg` |
+| `escapeshellcmd($s)` | `escapeshellcmdUnquoted`; it never keeps a value in one argument, so it is a finding |
+| `json_encode($s)` for a string | `jsonEncode`, with the flags: `jsonEncode { unescapedUnicode := true, hexTag := true }` |
+| `json_encode($n)` for an integer | `jsonEncodeInt` |
+| `urlencode($s)`, a value of `http_build_query`; `rawurlencode($s)` | `urlencode`; `rawurlencode` |
+| a field of `fputcsv($f, $row, $sep, '"', '')` | `fputcsv sep` |
+
+- `json_encode($array)`: write the shape out as a site of the JSON block, with `.join` for a
+  list. An array whose shape the code does not fix is *not supported*.
+- `fputcsv` and `fgetcsv` without `escape: ''` are a finding: a field that ends in `\`
+  swallows the next one (`fputcsv` writes `["a\", "b"]` as `"a\",b`, and `fgetcsv` reads
+  one field). Report it, and model the site after the fix.
+- `htmlspecialchars` with `double_encode: false` is *not supported*: the value `&lt;` comes
+  back as `<`.
+- `preg_match('/^\d+$/', $s)` accepts `"1\n"`; `is_numeric` accepts `" 1"`, `"1 "` and
+  `"1e5"`. Neither is `ctypeDigit`: model what they accept, or fix the code with
+  `ctype_digit`, `(int)`, or `\z` in place of `$`.
+- In a template PHP drops one line break directly after `?>`: leave it out of the constant
+  text.
+- An adapter reads its lines with `fgets(STDIN)`; `examples/php/adapter.php` is one.
 
 Never write `sorry`, `admit`, `axiom` or `native_decide`: the checker rejects
 specifications that depend on them.
@@ -345,6 +388,6 @@ content: report a shell argument that a program runs as code (`sh -c`, `eval`,
 Always state the trust base with the result: the model's translation of the
 code (tested, not proved); the compiled checker, unless the site has a
 kernel-checked theorem; the building blocks (tested in CI against
-PostgreSQL 17, MySQL 8.4 and SQLite, dash and bash, html5lib, and the Python and Java
-runtimes, not against every version or browser); UTF-8 text; the driver for
+PostgreSQL 17, MySQL 8.4 and SQLite, dash and bash, html5lib, and the Python, Java
+and PHP runtimes, not against every version or browser); UTF-8 text; the driver for
 parameterised queries; every `opaque` token and `assumed` contract.

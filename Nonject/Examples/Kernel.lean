@@ -4,6 +4,7 @@ import Nonject.Examples.HtmlSpecs
 import Nonject.Examples.JsonSpecs
 import Nonject.Examples.UrlSpecs
 import Nonject.Examples.AdHoc
+import Nonject.Examples.PhpSpecs
 
 /-!
 # Kernel-checked verdicts
@@ -196,5 +197,35 @@ theorem javaJoinChecked_insecure : ¬ AdHoc.javaJoinChecked.Sound :=
     (.rep (.icons (.str "a".toList .nil) (.icons (.str "a".toList .nil) .inil)) .nil)
     (.rep (.icons (.str "".toList .nil) (.icons (.str "".toList .nil) .inil)) .nil)
     (by decide +kernel)
+
+/-- PHP: `htmlspecialchars` in `'...'`. -/
+theorem phpTitleAttribute_sound : Php.titleAttribute.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- PHP: `htmlspecialchars` with `ENT_COMPAT` in `'...'`. -/
+theorem phpTitleAttributeCompat_insecure : ¬ Php.titleAttributeCompat.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "' onmouseover='x".toList .nil)
+    (by decide +kernel)
+
+/-- PHP: rows of two fields, `fputcsv` read by `fgetcsv`, both with `escape: ''`. -/
+theorem phpCsvRow_sound : Php.csvRow.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- PHP: a row of one empty field is an empty line, read as `[null]`. -/
+theorem phpCsvOneField_insecure : ¬ Php.csvOneField.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.rep (.icons (.str "a".toList .nil) .inil) .nil)
+    (.rep (.icons (.str "".toList .nil) .inil) .nil)
+    (by decide +kernel)
+
+/-- PHP: `explode("=", $line, 2)`, a key without `=`. -/
+theorem phpKeyValue_sound : Php.keyValue.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- PHP: `preg_split('/[,;]/', $s)`. -/
+theorem phpTagList_sound : Php.tagList.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
 
 end Nonject.Examples.Kernel

@@ -506,7 +506,8 @@ def state : St → SState St
 def documentBuilt : Desc :=
   { build "HTML" all .data state with
     valid := fun c => c != '\x00' && c != '\r'
-    attacks := ["<script>alert(1)</script>", "\"><script>", "' onmouseover='x", "&", "</textarea>"]
+    attacks := ["<script>alert(1)</script>", "\"><script>", "' onmouseover='x",
+      "\" onmouseover=\"x", "&", "</textarea>"]
     sample := "a"
     markers := ["startTag", "endTag", "attrName", "comment"]
     decoders := [decodeRef] }

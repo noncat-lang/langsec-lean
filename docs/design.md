@@ -11,7 +11,7 @@ status and the known limits.
 
 `nonject` is a Lean 4 package for proving that software is free of injection
 vulnerabilities. Lean is used **only as the proof language**. The software
-being checked can be written in any language (Java, TypeScript, Python, ...).
+being checked can be written in any language (Java, TypeScript, Python, PHP, ...).
 
 Two use cases:
 
@@ -139,6 +139,10 @@ the consumer does with the content of a data leaf:
   (Python's `splitlines` splits at eleven different characters) are modelled as
   such.
 * **Prompt injection** is out of scope (no formal language).
+* **PHP is a language of the checked program**, like Python and Java: its escapers are
+  guards, its readers are blocks. Two things are not goals: a front end that reads PHP
+  (or any other) source code and writes the model, and PHP code as the text a program
+  builds (code generators, `eval`).
 
 ## 4. The consumer model
 
@@ -175,8 +179,8 @@ it ends up in the model:
 The semantics of an operation differ between runtimes (`"a,,".split(",")` is
 `["a", "", ""]` in Python and `["a"]` in Java, which drops trailing empty
 strings), so building blocks are named per runtime (`Py`, `Java`, `Js`,
-`Coreutils`) and compared with the real runtime in CI (§9). The catalogue
-starts with these four runtimes and grows by how often an operation occurs. An
+`Coreutils`, `Php`) and compared with the real runtime in CI (§9). The catalogue
+starts with these five runtimes and grows by how often an operation occurs. An
 operation that is not in the catalogue gives the verdict *not supported*.
 
 ### 4.3 Where the consumer model ends
@@ -417,7 +421,7 @@ language:
   the template with attack values;
 * **building blocks against runtimes and target systems**, in CI: PostgreSQL and
   MySQL (`db-cases`), dash and bash (`shell-cases`), html5lib (`html-cases`),
-  Python, Java, Node.js and coreutils for the string operations (§4.2).
+  Python, Java, Node.js, PHP and coreutils for the string operations (§4.2).
 
 Test inputs are biased towards the characters that are special somewhere
 (quotes, backslashes, separators, newlines, NUL, non-ASCII).
@@ -618,6 +622,17 @@ SQLite is a third dialect of the SQL block. It has no version 1 oracle; CI compa
 strings, quoted identifiers, numbers and comments directly with the library that Python's
 `sqlite3` uses.
 
+The PHP blocks and guards (`Blocks.Php`) cover the standard library: `htmlspecialchars`
+(by flags), `htmlentities`, `strip_tags` (a set of possible outputs, not an escaper),
+`addslashes`, `mysqli_real_escape_string`, `PDO::quote`, `SQLite3::escapeString`, `(int)`,
+`escapeshellarg`, `escapeshellcmd`, `json_encode` (by flags), `urlencode`, `rawurlencode`,
+`fputcsv`, `ctype_digit`, and the readers `fgetcsv`, `str_getcsv`, `explode` (with and
+without a limit), `preg_split` with a character class, and `json_decode`. A guard is named
+after what the function does, not after a PHP version: `htmlspecialchars($s)` is
+`htmlspecialcharsCompat` before PHP 8.1. CI compares all of them with PHP 8.3 and the
+latest stable version (`scripts/test-php.sh`), on generated texts and values, and
+`tests/consumer` has a small PHP program. Examples: `Nonject/Examples/PhpSpecs.lean`.
+
 ### Known limits
 
 * **Parsers' depth limits** are not modelled: the blocks accept any nesting
@@ -629,9 +644,20 @@ strings, quoted identifiers, numbers and comments directly with the library that
   `states_of%` as the built-in blocks do (§10).
 * **Regular-expression separators** (`re.split`, Java's `split` with a pattern)
   are not in the catalogue; literal separators of any length are (`Py.splitOn`,
-  `Java.splitOn`).
+  `Java.splitOn`, `Php.explode`), and so are character classes in PHP's `preg_split`
+  (`Php.pregSplitClass`).
+* **PHP functions left out on purpose**: `htmlspecialchars` with `double_encode: false`
+  writes the value `&lt;` as it is, which reads as `<`: the structure is safe, but the
+  value does not come back, so (R) is false; it would need a weaker statement ("same
+  structure, content may change"). `fputcsv` and `fgetcsv` with the default escape
+  character `\`: `["a\", "b"]` is written as `"a\",b` and read as one field. A test pins
+  this; the fix is `escape: ''`. `htmlentities` with `ENT_HTML5` replaces pairs of
+  characters, which a table cannot say.
+* **PHP and locales**: `escapeshellarg` in the locale `C` drops bytes outside ASCII; the
+  guard describes a UTF-8 locale. `fgetcsv` is modelled for ASCII white space.
 * **The catalogue is small**: coreutils lines and NUL records, Python `split`,
-  `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`, JSON
+  `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`, the PHP
+  functions above, JSON
   (`json.loads`, `JSON.parse`) with `json.dumps(s)`, `json.dumps(s,
   ensure_ascii=False)` and `JSON.stringify`, URLs with `encodeURIComponent`,
   `encodeURI`, `quote`, `quote_plus`, `URLEncoder.encode` and Spring's

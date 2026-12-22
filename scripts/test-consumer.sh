@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Integration test: uses nonject from another Lake project (tests/consumer), the way
 # another repository would, and checks the verdicts and differential tests for its
-# Python, Java and TypeScript code (SQL), and for Java code that builds HTML with +,
+# Python, Java and TypeScript code (SQL), for Java code that builds HTML with +,
 # with a hand-written escaper and with the OWASP Java Encoder (downloaded from Maven
-# Central and checked against a pinned SHA-256). The HTML counterexamples are
-# replayed through the real Java methods and parsed with html5lib.
+# Central and checked against a pinned SHA-256), and for a PHP shop (HTML templates, a
+# CSV export, a shell command, SQL). The HTML counterexamples are replayed through the
+# real Java methods and PHP functions and parsed with html5lib.
 set -uo pipefail
 cd "$(dirname "$0")/../tests/consumer"
 fail=0
@@ -30,6 +31,7 @@ check Consumer.Java '{"findByCustomer": "proved", "findById": "proved", "findByS
 check Consumer.JavaHtml '{"greeting": "proved", "profileLink": "proved", "bio": "counterexample", "status": "counterexample", "avatar": "counterexample", "homepage": "not-proved"}'
 check Consumer.JavaOwasp '{"title": "proved", "review": "proved", "image": "proved", "searchLink": "proved", "tooltip": "counterexample", "selectButton": "not-proved"}'
 check Consumer.TypeScript '{"findByAuthor": "proved", "listBooks": "proved", "searchByTitle": "proved", "sortBooks": "counterexample"}'
+check Consumer.Php '{"productPage": "proved", "badge": "counterexample", "homepage": "not-proved", "settings": "proved", "exportOrders": "proved", "checksumCommand": "proved", "openCommand": "counterexample", "ordersByStatus": "proved"}'
 
 # The OWASP Java Encoder, pinned.
 owasp_version=1.6.0
@@ -116,6 +118,46 @@ ts="node --experimental-strip-types typescript/adapter.ts"
 expect 0 Consumer.TypeScript Consumer.TypeScript.findByAuthor $ts escapeString
 expect 0 Consumer.TypeScript Consumer.TypeScript.listBooks $ts isPageSize
 expect 0 Consumer.TypeScript Consumer.TypeScript.searchByTitle $ts escapeString
+
+php="php php/adapter.php"
+expect 0 Consumer.Php Consumer.Php.productPage $php htmlspecialchars
+expect 0 Consumer.Php Consumer.Php.badge $php escape_legacy
+expect 0 Consumer.Php Consumer.Php.exportOrders $php csv_field
+expect 0 Consumer.Php Consumer.Php.checksumCommand $php escapeshellarg
+expect 0 Consumer.Php Consumer.Php.ordersByStatus $php addslashes
+lake exe difftest --max-mismatches 1 Consumer.Php Consumer.Php.ordersByStatus 1 -- $php int >/dev/null \
+  || { echo "FAIL difftest Consumer.Php.ordersByStatus, hole 1"; fail=1; }
+lake exe difftest --consumer --max-mismatches 1 Consumer.Php Consumer.Php.importOrders -- $php import_orders >/dev/null \
+  || { echo "FAIL difftest --consumer Consumer.Php.importOrders"; fail=1; }
+
+# The PHP counterexamples, through the real functions: html5lib sees another attribute,
+# a shell sees more arguments.
+out=$(lake exe check --json Consumer.Php || true)
+python3 - "$out" <<'PY' || fail=1
+import json, shlex, subprocess, sys
+import html5lib
+
+def render(function, value):
+    out = subprocess.run(["php", "php/adapter.php", function],
+                         input=json.dumps({"input": value}) + "\n", capture_output=True,
+                         text=True, check=True).stdout
+    return json.loads(out)["output"]
+
+def attributes(html):
+    return [sorted(e.attrib) for e in html5lib.parseFragment(html, namespaceHTMLElements=False).iter()]
+
+shapes = {"badge": attributes, "openCommand": lambda text: len(shlex.split(text))}
+functions = {"badge": "badge", "openCommand": "open_command"}
+for r in json.loads(sys.argv[1]):
+    if r["status"] != "counterexample":
+        continue
+    name = r["decl"].split(".")[-1]
+    text, shape = render(functions[name], r["value"]), shapes[name]
+    if text != r["query"]:
+        sys.exit(f"FAIL php replay {name}: PHP gives {text!r}, check reports {r['query']!r}")
+    if shape(text) == shape(render(functions[name], "x")):
+        sys.exit(f"FAIL php replay {name}: no injection in {text!r}")
+PY
 
 rm -rf "$java_build"
 [ "$fail" -eq 0 ] && echo "consumer: all outcomes as expected"
