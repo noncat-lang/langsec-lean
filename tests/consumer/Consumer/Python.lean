@@ -56,4 +56,12 @@ set_option maxRecDepth 100000 in
 theorem findCustomer_sound : findCustomer.Sound :=
   Fmt.SiteSpec.sound_of_isProved _ (by decide +kernel)
 
+/-- The counterexample as a theorem, with the values `lake exe check --kernel` prints:
+no skeleton fits both, so (R) fails. -/
+theorem findOrderByRef_insecure : ¬ findOrderByRef.Sound :=
+  Fmt.SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "1 OR 1=1".toList .nil)
+    (by decide +kernel)
+
 end Consumer.Python

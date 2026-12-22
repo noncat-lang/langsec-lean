@@ -41,12 +41,13 @@ if got != expected:
     print(f"FAIL check: {got}, expected {expected}")
     sys.exit(1)
 PY
-# The same with the kernel: every proved site is confirmed.
+# The same with the kernel: every proved site and every counterexample is confirmed.
 out=$(lake exe check --json --kernel GitConsumer || true)
 python3 - "$out" <<'PY'
 import json, sys
 for r in json.loads(sys.argv[1]):
-    if (r.get("kernel") == "checked") != (r["status"] == "proved") or r.get("kernel") == "failed":
+    checked = r["status"] in ("proved", "counterexample")
+    if (r.get("kernel") == "checked") != checked or r.get("kernel") == "failed":
         print(f"FAIL check --kernel: {r}")
         sys.exit(1)
 PY

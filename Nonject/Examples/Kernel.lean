@@ -15,6 +15,11 @@ kernel and Lean's standard axioms alone; `lake exe axiom-audit` checks that.
 
 One proved site per building block, and two ad hoc formats. Each takes from a fraction
 of a second to a few seconds.
+
+Counterexamples as theorems, `¬ s.Sound`, with `SiteSpec.not_sound_of_refutes`: one per
+building block, and for a URL nested in HTML the same for the inner site
+(`SiteSpec.not_sound_at`). The kernel checks the two value sets of the counterexample,
+not the search, which it could not evaluate for the larger blocks in reasonable memory.
 -/
 
 namespace Nonject.Examples.Kernel
@@ -70,5 +75,73 @@ theorem pyCsvRow_sound : AdHoc.pyCsvRow.Sound :=
 /-- Ad hoc: `", ".join` and `split(", ")`, names without `", "`. -/
 theorem pyJoinCommaSpace_sound : AdHoc.pyJoinCommaSpace.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-! ## Counterexamples
+
+The values are the ones `lake exe check --kernel` prints: the harmless values and the
+values with the attack. The kernel lexes both texts; it does not run the search. -/
+
+/-- SQL, MySQL: quote doubling alone; a backslash escapes the quote. -/
+theorem userLookupMysql_insecure : ¬ userLookupMysql.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList (.str "1".toList .nil))
+    (.str "x\\' OR 1=1 -- ".toList (.str "1".toList .nil))
+    (by decide +kernel)
+
+/-- SQL: a value after `ORDER BY` is code, `1 OR 1=1`. -/
+theorem sortByColumn_insecure : ¬ sortByColumn.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "1 OR 1=1".toList .nil)
+    (by decide +kernel)
+
+/-- `sh -c`: an unquoted value. -/
+theorem pingRaw_insecure : ¬ pingRaw.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "x; id #".toList .nil)
+    (by decide +kernel)
+
+/-- HTML: a value without escaping. -/
+theorem commentRaw_insecure : ¬ commentRaw.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "<script>alert(1)</script>".toList .nil)
+    (by decide +kernel)
+
+/-- JSON: a number as it is. -/
+theorem orderRaw_insecure : ¬ orderRaw.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "1".toList .nil)
+    (.str "1,\"admin\":true".toList .nil)
+    (by decide +kernel)
+
+/-- URL in HTML: `encodeURIComponent` leaves `..` (the inner site). -/
+theorem userLinkComponent_insecure : ∃ t, userLinkComponent.innerPath? [0] = some t ∧ ¬ t.Sound :=
+  SiteSpec.not_sound_at _ [0]
+    (.str "a".toList .nil)
+    (.str "..".toList .nil)
+    (by decide +kernel)
+
+/-- URL in HTML: the whole `href` from the value, `javascript:` (the inner site). -/
+theorem homepageRaw_insecure : ∃ t, homepageRaw.innerPath? [0] = some t ∧ ¬ t.Sound :=
+  SiteSpec.not_sound_at _ [0]
+    (.str "a".toList .nil)
+    (.str "javascript:alert(1)".toList .nil)
+    (by decide +kernel)
+
+/-- Ad hoc: `ls | wc -l` and a newline in a name. -/
+theorem lsWcRaw_insecure : ¬ AdHoc.lsWcRaw.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.rep (.icons (.str "a".toList .nil) .inil) .nil)
+    (.rep (.icons (.str "a\nb".toList .nil) .inil) .nil)
+    (by decide +kernel)
+
+/-- Ad hoc: Java's `split(",")` drops an empty last field. -/
+theorem javaJoinChecked_insecure : ¬ AdHoc.javaJoinChecked.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.rep (.icons (.str "a".toList .nil) (.icons (.str "a".toList .nil) .inil)) .nil)
+    (.rep (.icons (.str "".toList .nil) (.icons (.str "".toList .nil) .inil)) .nil)
+    (by decide +kernel)
 
 end Nonject.Examples.Kernel

@@ -20,3 +20,4 @@ import NonjectTest.Reference.HtmlBlock
 import NonjectTest.Reference.Verdicts
 import NonjectTest.Fmt.UEscape
 import NonjectTest.Fmt.Url
+import NonjectTest.Fmt.Refute

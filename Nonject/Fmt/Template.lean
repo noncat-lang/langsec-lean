@@ -61,6 +61,10 @@ structure Format where
   normalize : List L.Tok → List L.Tok := id
   /-- The kind of a token, for comparing tokens whose content may differ. -/
   shape : L.Tok → String := fun _ => ""
+  /-- The kind of a token does not depend on its content (the token's sub-mode and frame
+  fix it). Counterexamples rely on it: tokens of other kinds cannot come from the same
+  skeleton (`fill_shapes`). -/
+  shape_tok : ∀ s f c c', shape (C.tok s f c) = shape (C.tok s f c') := by intros; rfl
   /-- Token kinds whose content is read as another language: its name, and whether it
   is code (then the content may not stay opaque). -/
   nested : K → Option (String × Bool) := fun _ => none
@@ -221,6 +225,101 @@ def fill (read : H → List Char → List Char) : Skel F H → List Char → Val
   | .rep _ _ _ _ kE _, w, .rep _ v => fill read kE w v
   | .fin z, w, _ => (finToks z w, w)
   | _, w, _ => ([], w)
+
+/-! ## Values of the same form -/
+
+/-- Two values of the same form: the same number of items in every repetition; the
+strings may differ. -/
+def Val.like : Val → Val → Bool
+  | .nil, .nil => true
+  | .str _ k, .str _ k' => Val.like k k'
+  | .rep i k, .rep i' k' => Val.like i i' && Val.like k k'
+  | .inil, .inil => true
+  | .icons x r, .icons x' r' => Val.like x x' && Val.like r r'
+  | _, _ => false
+
+/-- The value as a Lean term (for a theorem a user can keep). -/
+def Val.toLean : Val → String
+  | .nil => ".nil"
+  | .str x k => s!"(.str {repr (String.ofList x)}.toList {Val.toLean k})"
+  | .rep i k => s!"(.rep {Val.toLean i} {Val.toLean k})"
+  | .inil => ".inil"
+  | .icons x r => s!"(.icons {Val.toLean x} {Val.toLean r})"
+
+theorem fillRest_shapes {fs fb : List Char → Val → List F.L.Tok × List Char}
+    (hs : ∀ w w', (fs w .nil).1.map F.shape = (fs w' .nil).1.map F.shape)
+    (hb : ∀ w w' x x', x.like x' = true → (fb w x).1.map F.shape = (fb w' x').1.map F.shape) :
+    ∀ (v v' : Val) (w w' : List Char), v.like v' = true →
+      (fillRest fs fb w v).1.map F.shape = (fillRest fs fb w' v').1.map F.shape := by
+  intro v
+  induction v with
+  | icons x r _ ihr =>
+    intro v' w w' h
+    cases v' with
+    | icons x' r' =>
+      simp only [Val.like, Bool.and_eq_true] at h
+      simp only [fillRest, List.map_append]
+      rw [hs w w', hb _ _ x x' h.1, ihr r' _ _ h.2]
+    | _ => simp [Val.like] at h
+  | _ =>
+    intro v' w w' h
+    cases v' <;> simp_all [Val.like, fillRest]
+
+/-- **The kinds of the tokens do not depend on the values' strings**: values of the same
+form fill a skeleton with tokens of the same kinds. -/
+theorem fill_shapes (read : H → List Char → List Char) :
+    ∀ (sk : Skel F H) (w w' : List Char) (v v' : Val), v.like v' = true →
+      (fill read sk w v).1.map F.shape = (fill read sk w' v').1.map F.shape := by
+  intro sk
+  induction sk with
+  | ret => intros; simp [fill]
+  | toks ts k ih =>
+    intro w w' v v' h
+    simp only [fill, List.map_append]
+    rw [ih w w' v v' h]
+  | close s f pr po k ih =>
+    intro w w' v v' h
+    simp only [fill, List.map_cons]
+    rw [F.shape_tok s f _ (pr.reverse ++ w' ++ po.reverse), ih w w' v v' h]
+  | take h k ih =>
+    intro w w' v v' hl
+    cases v <;> cases v' <;> simp only [Val.like, Bool.false_eq_true] at hl <;> simp only [fill]
+    exact ih _ _ _ _ hl
+  | rep j b0 sL bL kE kN ih0 ihS ihB ihE ihN =>
+    intro w w' v v' hl
+    cases v with
+    | rep items k =>
+      cases v' with
+      | rep items' k' =>
+        simp only [Val.like, Bool.and_eq_true] at hl
+        obtain ⟨hi, hk⟩ := hl
+        cases items with
+        | icons x r =>
+          cases items' with
+          | icons x' r' =>
+            simp only [Val.like, Bool.and_eq_true] at hi
+            simp only [fill, List.map_append]
+            have hR := fillRest_shapes (fs := fill read sL) (fb := fill read bL)
+              (fun w w' => ihS w w' .nil .nil rfl) (fun w w' x x' h => ihB w w' x x' h)
+              r r' (fill read b0 w x).2 (fill read b0 w' x').2 hi.2
+            have e2 : ∀ a a', ((if j then ([], a) else fill read sL a .nil).1).map F.shape =
+                ((if j then ([], a') else fill read sL a' .nil).1).map F.shape := by
+              intro a a'; cases j
+              · exact ihS a a' .nil .nil rfl
+              · rfl
+            rw [ih0 w w' x x' hi.1, hR, List.append_cancel_left_eq, List.append_cancel_left_eq]
+            rw [ihN _ _ k k' hk]
+            exact congrArg (· ++ _) (e2 _ _)
+          | _ => simp [Val.like] at hi
+        | _ =>
+          cases items' <;> simp only [Val.like, Bool.false_eq_true] at hi <;> simp only [fill] <;>
+            exact ihE _ _ _ _ hk
+      | _ => simp [Val.like] at hl
+    | _ => cases v' <;> simp_all [Val.like, fill]
+  | fin z =>
+    intro w w' v v' _
+    cases z <;> simp only [fill, finToks, List.map_cons, List.map_nil]
+    rw [F.shape_tok]
 
 /-- Why the analysis rejects a template. -/
 inductive AErr (F : Format) (H : Type) where

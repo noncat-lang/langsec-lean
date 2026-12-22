@@ -200,7 +200,14 @@ theorem findCustomer_sound : findCustomer.Sound :=
 `decide +kernel` evaluates the verdict in the kernel: seconds for a site of the
 built-in blocks. If it fails, the verdict is not `proved`; run `lake exe check`
 for the reason. `lake exe check --kernel` does the same check without a theorem in
-the model.
+the model, and prints the theorem to copy.
+
+For a counterexample, `lake exe check --kernel` prints a theorem `¬ s.Sound` with the
+two value sets it found (`SiteSpec.not_sound_of_refutes`; for an inner site,
+`SiteSpec.not_sound_at`). Copy it next to the specification when the finding should
+stay on record, for example in a report or a regression test of the fix. Do not try
+`decide +kernel` on a counterexample *verdict*: it evaluates the search and can run
+out of memory.
 
 ### Code without a contract
 
@@ -225,14 +232,16 @@ defined format need a contract, which a proof cannot replace.
 ```sh
 lake build MyModel
 lake exe check MyModel          # or: lake exe check --json MyModel
-lake exe check --kernel MyModel # also checks each proved site in the Lean kernel
+lake exe check --kernel MyModel # also checks proofs and counterexamples in the kernel
 ```
 
-Use `--kernel` for the final run: the verdict then rests on the kernel, not on the
-compiled checker (seconds per site; a few GB of memory for the larger blocks). A
-proved site that the kernel does not confirm is reported as not proved; that means
-the compiled code and the definitions differ (an `implemented_by` in the model):
-remove it.
+Use `--kernel` for the final run: proofs and counterexamples then rest on the kernel,
+not on the compiled checker (seconds per site; a few GB of memory for the larger
+blocks), and the report gives each as a theorem. A verdict the kernel does not confirm
+is reported as not proved. Usually the compiled code and the definitions differ (an
+`implemented_by` in the model): remove it. For a counterexample it can also mean that
+the tokens differ only in what the consumer's parser makes of them (`normalize`):
+report the finding with that caveat.
 
 - `PROVED`: (R) for every value the guards let through, provided the model
   matches the code (step 4). Lossy holes and opaque tokens are listed.

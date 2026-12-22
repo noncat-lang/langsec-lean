@@ -95,7 +95,7 @@ def countFiles : Fmt.SiteSpec where
 ```sh
 lake build MyModel
 lake exe check MyModel          # or: lake exe check --json MyModel
-lake exe check --kernel MyModel # the kernel also checks every proved site
+lake exe check --kernel MyModel # the kernel also checks every verdict proved or refuted
 ```
 
 Each site is reported as `PROVED`, `COUNTEREXAMPLE` (with the value, the text, and
@@ -113,12 +113,20 @@ lake exe check Nonject.Examples.AdHoc   # ls | wc -l, vls, CSV with join/split, 
 The checker computes the verdict by running `SiteSpec.verdict` as compiled code;
 `SiteSpec.verdict_sound` is the theorem about that function. With `--kernel` the Lean
 kernel evaluates the verdict of every proved site as well, and accepts the theorem
-`s.Sound` (it is not saved); a site the kernel does not confirm is reported as not
-proved. To keep the theorem, state it in a module:
+`s.Sound`; for every counterexample it accepts `¬ s.Sound`, from the harmless values and
+the values with the attack (`SiteSpec.not_sound_of_refutes`). A verdict the kernel does
+not confirm is reported as not proved. The theorems are not saved; the report prints
+them, to keep in a module:
 
 ```lean
 theorem findCustomer_sound : findCustomer.Sound :=
   Fmt.SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+theorem findOrderByRef_insecure : ¬ findOrderByRef.Sound :=
+  Fmt.SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "1 OR 1=1".toList .nil)
+    (by decide +kernel)
 ```
 
 This works for every building block (a second or a few for the sites in

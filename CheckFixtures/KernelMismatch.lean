@@ -1,10 +1,10 @@
 import Nonject
 
 /-!
-A specification whose compiled code and whose definition disagree: the compiled
-`check` runs `ls -b` as the guard (`implemented_by`), the kernel sees `.raw`. Without
-`--kernel` the site is reported as proved; `lake exe check --kernel` must not confirm
-it. Built and checked by `scripts/test-check.sh`.
+Specifications whose compiled code and whose definitions disagree (`implemented_by`).
+Without `--kernel`, `kernelMismatch` is reported as proved and `kernelMismatchCx` as a
+counterexample; `lake exe check --kernel` must confirm neither. Built and checked by
+`scripts/test-check.sh`.
 -/
 
 open Nonject Nonject.Fmt Nonject.Fmt.Blocks
@@ -18,3 +18,17 @@ def kernelMismatch : SiteSpec where
   name := "ls | wc -l, guard with implemented_by"
   fmt := Coreutils.lines.format
   parts := [.terminated "\n" [.hole lyingGuard]]
+
+/-- `.raw` when compiled. -/
+def rawGuard : Guard := .raw
+
+/-- `ls -b` for the kernel, `.raw` when compiled. -/
+@[implemented_by rawGuard]
+def lyingEscaper : Guard := Coreutils.lsB
+
+/-- `ls | wc -l` with the guard above: the compiled search finds `a\nb`, which `ls -b`
+writes as `a\\nb`, one line. -/
+def kernelMismatchCx : SiteSpec where
+  name := "ls -b | wc -l, escaper with implemented_by"
+  fmt := Coreutils.lines.format
+  parts := [.terminated "\n" [.hole lyingEscaper]]

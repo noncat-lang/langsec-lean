@@ -353,7 +353,16 @@ exe check` reports for each site:
 * *rejected*: the proofs use `sorry` or a non-standard axiom.
 
 The exit code is 0 only if every site is proved. `SiteSpec.verdict_sound`
-proves that *proved* means (R).
+proves that *proved* means (R). A counterexample is evidence for the opposite:
+`SiteSpec.not_sound_of_refutes` proves `¬ s.Sound` from two value sets the guards let
+through, of the same form (`Val.like`: the same number of items in every list), whose
+texts lex to tokens of other kinds, or one of which does not lex. A skeleton gives such
+values tokens of the same kinds (`fill_shapes`; the kind of a token does not depend on
+its content, `Format.shape_tok`), so no skeleton fits both. The search returns the two
+sets with the counterexample (the harmless values and those with the attack). For a
+counterexample of an inner site, `SiteSpec.not_sound_at` proves the same for the inner
+site. A counterexample that shows only in what the consumer's parser makes of the
+tokens (`Format.normalize`) does not refute (R) itself; `check --kernel` says so.
 
 ## 8. Internal representation
 
@@ -413,9 +422,12 @@ Test inputs are biased towards the characters that are special somewhere
   (`Nonject.Examples.Kernel`: one site per building block, from under a second to
   about ten seconds). `lake exe check --kernel` does it for every proved site of a
   module without a theorem in the source: it states `s.Sound` with the proof
-  `decide +kernel` writes and hands it to the kernel (`Check.kernelCheck`). A site
-  the kernel does not confirm (the compiled code differs from the definitions, as
-  with an `implemented_by` in the model) is reported as not proved
+  `decide +kernel` writes and hands it to the kernel (`Check.kernelCheck`). For a
+  counterexample it has the kernel check `¬ s.Sound` from the two value sets
+  (`Check.kernelRefute`, §7): two lexings, from a tenth of a second to five seconds.
+  It prints both theorems as source, to keep them. A verdict the kernel does not
+  confirm (the compiled code differs from the definitions, as with an
+  `implemented_by` in the model) is reported as not proved
   (`CheckFixtures/KernelMismatch.lean`).
   The building blocks made with `Fmt.build` are stored as literal state tables
   (`Fmt.Literal`): `states_of%` evaluates the builder when the module is compiled,
@@ -540,10 +552,16 @@ Verdicts can be checked by the kernel (§10): `Nonject/Examples/Kernel.lean` has
 kernel-checked theorem `s.Sound` for a proved site of every building block (SQL
 for PostgreSQL and MySQL, `sh -c`, HTML, JSON, URL, a URL nested in HTML) and for
 two ad hoc formats, and
-`tests/consumer` one from another project. Counterexample, not-proved and
-no-contract verdicts reduce in the kernel as well. `lake exe check --kernel` checks
-every proved site of the given modules in the kernel (in CI: the ad hoc examples and
-the project that requires nonject by git URL).
+`tests/consumer` one from another project. It also has a theorem `¬ s.Sound` for a
+counterexample of every building block, and for the inner site of a URL nested in
+HTML (`∃ t, s.innerPath? [0] = some t ∧ ¬ t.Sound`), each checked from the two value
+sets. Evaluating the counterexample *verdict* in the kernel instead means evaluating
+the search, which is feasible only for small blocks: `ls | wc -l` one second, a SQL
+site 4 s and 1.8 GB, a URL in HTML 11 s and 3.7 GB, while JSON, HTML and the whole
+`href` did not finish within 9 GB. `lake exe check --kernel` checks every proved site
+and every counterexample of the given modules in the kernel (all 30 proved sites and
+28 counterexamples of the examples and demos are confirmed; in CI: the ad hoc
+examples, the URL examples and the project that requires nonject by git URL).
 
 Verdicts that changed with the migration are all sharper, each with a
 counterexample that the real system confirms:
