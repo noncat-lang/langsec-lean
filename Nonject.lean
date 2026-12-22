@@ -3,10 +3,13 @@ import Nonject.Core.Table
 import Nonject.Core.Context
 import Nonject.Core.Regex
 import Nonject.Core.Branch
+import Nonject.Core.RegexLang
+import Nonject.Core.GuardText
 import Nonject.Encoder.Sql
 import Nonject.Encoder.Shell
 import Nonject.Encoder.Html
 import Nonject.Fmt.Template
+import Nonject.Fmt.TemplateText
 import Nonject.Fmt.Spec
 import Nonject.Fmt.Desc
 import Nonject.Fmt.Build
@@ -16,6 +19,7 @@ import Nonject.Fmt.Blocks.Json
 import Nonject.Fmt.Blocks.Shell
 import Nonject.Fmt.Blocks.Html
 import Nonject.Fmt.Blocks.Url
+import Nonject.Fmt.Blocks.Srcset
 import Nonject.Fmt.Blocks.Encoders
 import Nonject.DiffTest
 import Nonject.Examples.Specs

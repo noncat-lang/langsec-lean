@@ -1,4 +1,5 @@
 import Nonject.Fmt.Blocks.Url
+import Nonject.Fmt.Blocks.Srcset
 import Nonject.Fmt.Blocks.Html
 import Nonject.Fmt.Blocks.Encoders
 import Nonject.Examples.UrlSpecs
@@ -127,14 +128,91 @@ def html (parts : List Part) : SiteSpec :=
 #guard status (html ["<a href=\"/x/", .nest Url.ref.format ["y"] Html.htmlEscape, "\">"]) == "not-proved"
 #guard status (html ["<a href='", .nest Url.ref.format ["/s?q=", .hole Url.encodeURIComponent]
   Html.htmlEscape, "'>"]) == "proved"
--- The HTML layer still matters: without html.escape the value leaves the attribute.
+-- Without html.escape the HTML layer sees the texts of the URL: encodeURIComponent never
+-- writes `"`, but leaves `'`.
 #guard status (html ["<a href=\"", .nest Url.ref.format ["/s?q=", .hole Url.encodeURIComponent] .raw,
+  "\">"]) == "proved"
+#guard status (html ["<a href='", .nest Url.ref.format ["/s?q=", .hole Url.encodeURIComponent] .raw,
+  "'>"]) == "counterexample"
+#guard status (html ["<a href=\"", .nest Url.ref.format ["/s?q=", .hole .raw] .raw, "\">"]) ==
+  "counterexample"
+
+/-! ## Servers that read the path otherwise -/
+
+def toksOf (D : Desc) (s : String) : Option (List (String × String)) :=
+  match D.lex s with
+  | .ok ts => some (ts.map fun t => (t.kind, String.ofList t.text))
+  | .error _ => none
+
+-- The path decoded before it is split: `%2F` separates segments, and `%2E` stays an
+-- error; `%5C` too (some servers read it as `/`).
+#guard toksOf Url.refDecodedPath "/a%2Fb%2f..%2F" == some [("segment", ""), ("segment", "a"),
+  ("segment", "b"), ("dotSegment", ".."), ("segment", "")]
+#guard toksOf Url.ref "/a%2Fb" == some [("segment", ""), ("segment", "a/b")]
+#guard toksOf Url.refDecodedPath "/a%2Eb" == none
+#guard toksOf Url.refDecodedPath "/a%5Cb" == none
+#guard toksOf Url.refDecodedPath "?q=a%2Fb" == some [("segment", ""), ("name", "q"), ("value", "a/b")]
+-- `;` parameters: the segment ends at `;`, the parameters run to the next `/`.
+#guard toksOf Url.refPathParams "/a;jsessionid=1/b" == some [("segment", ""), ("segment", "a"),
+  ("pathParam", "jsessionid=1"), ("segment", "b")]
+#guard toksOf Url.refPathParams "/..;x/" == some [("segment", ""), ("dotSegment", ".."),
+  ("pathParam", "x"), ("segment", "")]
+#guard toksOf Url.refPathParams "/a%3Bb" == some [("segment", ""), ("segment", "a;b")]
+#guard toksOf Url.refPathParams "foo:;x" == some [("scheme", "foo"), ("segment", ""),
+  ("pathParam", "x")]
+#guard toksOf Url.refPathParams "?a=;" == some [("segment", ""), ("name", "a"), ("value", ";")]
+#guard toksOf Url.ref "/a;b" == some [("segment", ""), ("segment", "a;b")]
+
+#guard Url.springEncodePathSegment.encode "a b;/é".toList == "a%20b;%2F%C3%A9".toList
+
+def siteOf (D : Desc) (parts : List Part) : SiteSpec := { name := "test", fmt := D.format, parts := parts }
+
+#guard status (siteOf Url.refDecodedPath ["/files/", .hole Url.encodeURIComponent, ".txt"]) ==
+  "counterexample"
+#guard status (siteOf Url.refDecodedPath ["/s?q=", .hole Url.encodeURIComponent]) == "proved"
+#guard status (siteOf Url.refPathParams ["/files/", .hole Url.springEncodePathSegment, ".txt"]) ==
+  "counterexample"
+#guard status (siteOf Url.refPathParams ["/files/", .hole Url.pyQuoteNoSafe, ".txt"]) == "proved"
+
+/-! ## srcset -/
+
+def srcset (s : String) : Option (List (String × String)) := toksOf Srcset.list s
+
+#guard srcset "a.png 1x, b.png 2x" == some [("url", "a.png"), ("descriptor", "1x"),
+  ("url", "b.png"), ("descriptor", "2x")]
+-- Commas at the end of a URL end the candidate; inside it they belong to it.
+#guard srcset "a.png,, b,c.png 480w" == some [("url", "a.png"), ("url", "b,c.png"),
+  ("descriptor", "480w")]
+#guard srcset " ,a.png" == some [("url", "a.png")]
+#guard srcset "a.png 1.5x,b.png" == some [("url", "a.png"), ("descriptor", "1.5x"), ("url", "b.png")]
+-- Descriptors the model does not cover.
+#guard srcset "a.png 2x 3x" == none
+#guard srcset "a.png 100w 50h" == none
+#guard srcset "a.png 0w" == none
+#guard srcset "a.png .5x" == none
+
+-- In HTML, a srcset value must be a nested site of the srcset block, and its URLs
+-- nested sites of the URL block.
+#guard status (html ["<img srcset=\"/img/", .hole Html.htmlEscape, ".png 2x\">"]) == "not-proved"
+#guard status (html ["<img srcset=\"", .nest Srcset.list.format
+  [.nest Url.ref.format ["/img/", .hole Url.encodeURIComponent, ".png"] .raw, " 2x"] Html.htmlEscape,
+  "\">"]) == "proved"
+-- The URL's own check still applies: `..` is a dot segment.
+#guard status (html ["<img srcset=\"", .nest Srcset.list.format
+  [.nest Url.ref.format ["/img/", .hole Url.encodeURIComponent] .raw, " 2x"] Html.htmlEscape,
   "\">"]) == "counterexample"
+-- A URL from the value: it could be `//evil.example`.
+#guard status (html ["<img srcset=\"", .nest Srcset.list.format
+  [.nest Url.ref.format [.hole Url.encodeURI] .raw, " 2x"] Html.htmlEscape, "\">"]) ==
+  "counterexample"
 
 open Nonject.Examples in
 #guard [searchLink, userLinkHtmlOnly, fileLinkQuote, userLinkComponent, userLinkId, imageLink,
-  nextParamEncodeUri, homepageRaw, apiRequest, apiRequestJava, scriptUrl].map status ==
+  nextParamEncodeUri, homepageRaw, apiRequest, apiRequestJava, scriptUrl, backendFileQuote,
+  backendFileId, servletImageSpring, servletImageComponent, imageSrcset,
+  imageSrcsetEncodeUri].map status ==
   ["proved", "counterexample", "counterexample", "counterexample", "proved", "proved",
-   "counterexample", "counterexample", "proved", "proved", "no-contract"]
+   "counterexample", "counterexample", "proved", "proved", "no-contract", "counterexample",
+   "proved", "counterexample", "proved", "proved", "counterexample"]
 
 end NonjectTest.Fmt.Url

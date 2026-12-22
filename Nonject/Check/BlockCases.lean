@@ -42,7 +42,10 @@ def blocks : List (String × Desc × List Char) :=
    ("java.split[--]", Java.splitOn "--", ['-', 'a']),
    ("java.split[aab]", Java.splitOn "aab", ['a', 'b', 'x']),
    ("json", Json.document, ['[', ']', '{', '}', '"', ',', ':', '1', '\\', ' ']),
-   ("url", Url.ref, ['/', '?', '#', '&', '=', '%', '.', 'a', ':', '+', '2'])]
+   ("url", Url.ref, ['/', '?', '#', '&', '=', '%', '.', 'a', ':', '+', '2']),
+   ("url.decodedPath", Url.refDecodedPath, ['/', '%', '2', 'F', 'f', '.', 'a', '?', '5']),
+   ("url.pathParams", Url.refPathParams, ['/', ';', '.', 'a', '%', '?', '=', ':', '3']),
+   ("srcset", Srcset.list, [' ', ',', 'a', '1', 'x', 'w', '.', '0', '\t'])]
 
 /-- Texts for the URL block beyond the generated ones. -/
 def urlTexts : List String :=
@@ -53,7 +56,19 @@ def urlTexts : List String :=
    "//evil.example/x", "/a/./b/../c", "/%C3%A9/%E2%82%AC/%F0%9F%98%80", "/%c3%a9", "/%2e%2e/x",
    "/%2E", "/%2fa", "?a=%26&b=%3D&c=%2B+", "?a&b=&=c&&", "#%23?x", "/%C0%80", "/%ED%A0%80",
    "/%F4%90%80%80", "/%E2%82", "/%E2%82%", "/%E2%82%A", "/%zz", "/%", "a b", "a\\b", "a\tb",
-   "/é/😀?é=€#é", "1a:b", "a1+-.:x", "-a:b", ".:x", "..", ".", "./a", "?", "#", "", "/", "//"]
+   "/é/😀?é=€#é", "1a:b", "a1+-.:x", "-a:b", ".:x", "..", ".", "./a", "?", "#", "", "/", "//",
+   "/files/a%2Fb", "/files/..%2Fetc", "/.%2f", "/%2F%2Fevil.example", "/a%2fb%2F", "/a%5Cb",
+   "/a%5cb", "/a%3Bb", "/a%3bb", "/a;jsessionid=1/b", "/..;/admin", "/.;x", ";x", "a;b:c",
+   "foo:;x", "/a;x;y/b", "/a;x%2Fy/b", "/a;%41?q=;", "//h;x/a;b", "http://h/a;b#c;d"]
+
+/-- Texts for the srcset block beyond the generated ones. -/
+def srcsetTexts : List String :=
+  ["a.png", "a.png 2x", "a.png 2x, b.png 480w", "a.png, b.png", "a,b.png 1.5x", "a.png,,",
+   " ,a.png ,b.png", "a.png 0x", "a.png 0w", "a.png 01w", "a.png 2x 3x", "a.png foo",
+   "a.png 2x,b.png", "a.png ,", "", "a.png 01x", "a.png .5x", "a.png 1.x", "a,,b c",
+   "a.png 100w 50h", "a.png 1e2x", "a.png -1x", "a.png (2x)", "a.png\t2x\n,\x0cb.png\r1x",
+   "a.png 2x,, b.png", "data:image/png;base64,AAAA 2x", "a.png, 2x", "a.png,,,,,,,,,,",
+   "/img/a%20b.png 3.25x", "a.png 2X", "a.png 2x\u00a0"]
 
 
 /-- Texts for the JSON block beyond the generated ones: escapes, numbers, deep nesting. -/
@@ -132,6 +147,10 @@ def cases (seed : UInt64) (count : Nat) : List Json := Id.run do
     out := out.push (blockCase "json" Json.document t.toList)
   for t in urlTexts do
     out := out.push (blockCase "url" Url.ref t.toList)
+    out := out.push (blockCase "url.decodedPath" Url.refDecodedPath t.toList)
+    out := out.push (blockCase "url.pathParams" Url.refPathParams t.toList)
+  for t in srcsetTexts do
+    out := out.push (blockCase "srcset" Srcset.list t.toList)
   let values := seedInputs ++ inputs (seed + 3) count ++
     ["a,b", "a\"b", "a\r\nb", "", " ", "a b", "a\\b", "-x", "\x01\x7f",
      "é😀€\u0800\uffff\ud7ff\ue000𝄞", "\u0080\u00ff\u0100"].map String.toList

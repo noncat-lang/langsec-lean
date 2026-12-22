@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Integration test with a Spring Boot app (tests/consumer/spring) that builds HTML
-# with + and HtmlUtils.htmlEscape. Checks the verdicts of its model
-# (tests/consumer/Consumer/Spring.lean), difftests HtmlUtils against its tables,
-# then starts the app and sends real requests:
+# with + and HtmlUtils.htmlEscape, and a URL path with UriUtils.encodePathSegment.
+# Checks the verdicts of its model (tests/consumer/Consumer/Spring.lean), difftests
+# HtmlUtils and UriUtils against their tables, then starts the app and sends real
+# requests:
 #
 # * each counterexample, sent to its endpoint, must give the text lake exe check
 #   reports, and html5lib must see other elements or attributes than for a
 #   harmless value;
 # * for each proved site, attack values sent to each parameter must give exactly
-#   the tree of a harmless request, with the value (as read back) in its place.
+#   the tree of a harmless request, with the value (as read back) in its place;
+# * the counterexample of imageUrl, requested, must name another file than the value;
+# * the paths of `lake exe block-cases` for Blocks.Url.refPathParams, sent to Tomcat,
+#   must give the path the block reads (its segments, without the parameters).
 #
 # Needs Maven, Java 21, and html5lib (pip install html5lib).
 set -uo pipefail
@@ -29,7 +33,8 @@ python3 - "$report" <<'PY' || fail=1
 import json, sys
 got = {r["decl"].split(".")[-1]: r["status"] for r in json.loads(sys.argv[1])}
 expected = {"greeting": "proved", "review": "proved", "product": "proved",
-            "comment": "counterexample", "badge": "counterexample", "website": "not-proved"}
+            "comment": "counterexample", "badge": "counterexample", "website": "not-proved",
+            "imageUrl": "counterexample"}
 if got != expected:
     print(f"FAIL check Consumer.Spring: {got}, expected {expected}")
     sys.exit(1)
@@ -47,11 +52,16 @@ expect greeting 0 htmlEscape
 expect review 0 htmlEscapeUtf8
 expect product 0 htmlEscape
 expect product 1 htmlEscape
+expect imageUrl 0 encodePathSegment
+
+cases=$(mktemp)
+(cd "$root" && lake exe block-cases --count 200 --seed 1) > "$cases" \
+  || { echo "FAIL lake exe block-cases"; exit 1; }
 
 log=$(mktemp)
 java -jar "$spring/target/shop-0.1.0.jar" --server.port=0 >"$log" 2>&1 &
 app=$!
-trap 'kill $app 2>/dev/null; rm -f "$log"' EXIT
+trap 'kill $app 2>/dev/null; rm -f "$log" "$cases"' EXIT
 port=""
 for _ in $(seq 1 120); do
   port=$(sed -n 's/.*Tomcat started on port \([0-9]*\).*/\1/p' "$log" | head -1)
@@ -97,6 +107,8 @@ def read_back(site, v):
 ok = True
 for r in reports:
     site = r["decl"].split(".")[-1]
+    if site not in endpoints:
+        continue
     holders = [f"QQQ{i}" for i in range(len(endpoints[site]))]
     base = tree(get(site, holders))
     if r["status"] == "counterexample":
@@ -118,6 +130,75 @@ for r in reports:
                 if tree(html) != substitute(base, holder, read_back(site, a)):
                     print(f"FAIL {site} hole {i}: {a!r} gives {html!r}")
                     ok = False
+sys.exit(0 if ok else 1)
+PY
+
+python3 - "$port" "$report" "$cases" <<'PY' || fail=1
+import http.client, json, sys, urllib.parse
+
+port, reports, cases_file = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
+conn = http.client.HTTPConnection("127.0.0.1", int(port))
+
+def get(path, headers={}):
+    conn.request("GET", path, headers=headers)
+    r = conn.getresponse()
+    return r.status, r.read().decode("utf-8")
+
+ok = True
+# imageUrl: the link the app writes, and the file the app then reads for it.
+r = {r["decl"].split(".")[-1]: r for r in reports}["imageUrl"]
+for value, harmless in [(r["value"], False), ("ab", True), ("a b", True), ("é", True)]:
+    _, url = get("/imgurl?" + urllib.parse.urlencode({"name": value}))
+    if not harmless and url != r["query"]:
+        print(f"FAIL imageUrl: the app gives {url!r}, check reports {r['query']!r}")
+        ok = False
+    _, file = get(url)
+    if (file == value + ".png") != harmless:
+        print(f"FAIL imageUrl: {value!r} gives the link {url!r} to the file {file!r}")
+        ok = False
+
+def tomcat_normalize(path):
+    """Tomcat's normalization of the decoded path: // merged, . and .. resolved (None
+    above the root; no / at the end after a final . or ..)."""
+    while "//" in path:
+        path = path.replace("//", "/")
+    out = []
+    for seg in path.split("/")[1:]:
+        if seg == ".":
+            continue
+        if seg == "..":
+            if not out:
+                return None
+            out.pop()
+            continue
+        out.append(seg)
+    return "/" + "/".join(out)
+
+# The block's paths: what Tomcat makes of each (getServletPath, through PathEchoFilter).
+same = rejected = 0
+for line in open(cases_file):
+    c = json.loads(line)
+    t, e = c.get("text", ""), c.get("expect")
+    if c.get("block") != "url.pathParams" or e == "reject" or not t.startswith("/") \
+            or t.startswith("//") or "#" in t or not all("!" <= ch <= "~" for ch in t):
+        continue
+    segs = [x for k, x in e if k in ("segment", "dotSegment")]
+    path = "/".join(segs)
+    want = tomcat_normalize(path) if all(ch not in path for ch in "\\\0") and \
+        not any("/" in x for x in segs) else None
+    status, got = get(t, {"X-Echo-Path": "1"})
+    if status == 400 and want is None:
+        rejected += 1
+        continue
+    if status != 200 or got != want:
+        print(f"FAIL Tomcat reads {t!r} as {status} {got!r}, the block as {e!r}")
+        ok = False
+    else:
+        same += 1
+print(f"Tomcat: {same} paths read as the block reads them, {rejected} rejected by both")
+if same < 400:
+    print("FAIL too few paths compared with Tomcat")
+    ok = False
 sys.exit(0 if ok else 1)
 PY
 

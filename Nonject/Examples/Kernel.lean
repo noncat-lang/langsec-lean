@@ -64,6 +64,10 @@ theorem apiRequest_sound : apiRequest.Sound :=
 theorem searchLink_sound : searchLink.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
 
+/-- URL for a servlet container: `encodeURIComponent` escapes `;`. -/
+theorem servletImageComponent_sound : servletImageComponent.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
 /-- Ad hoc: `ls -b | wc -l`. -/
 theorem lsWcEscaped_sound : AdHoc.lsWcEscaped.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
@@ -128,6 +132,29 @@ theorem homepageRaw_insecure : ∃ t, homepageRaw.innerPath? [0] = some t ∧ ¬
   SiteSpec.not_sound_at _ [0]
     (.str "a".toList .nil)
     (.str "javascript:alert(1)".toList .nil)
+    (by decide +kernel)
+
+/-- URL for a servlet container: `UriUtils.encodePathSegment` leaves `;`. -/
+theorem servletImageSpring_insecure : ¬ servletImageSpring.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "..;".toList .nil)
+    (by decide +kernel)
+
+/-- URL for a backend that decodes the path first: `quote(name, safe='')` writes `%2F`. -/
+theorem backendFileQuote_insecure : ¬ backendFileQuote.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "../x".toList .nil)
+    (by decide +kernel)
+
+/-- srcset in HTML: `encodeURI` leaves a comma at the end of the URL (the srcset site;
+its value is a text of the URL's site). -/
+theorem imageSrcsetEncodeUri_insecure :
+    ∃ t, imageSrcsetEncodeUri.innerPath? [0] = some t ∧ ¬ t.Sound :=
+  SiteSpec.not_sound_at _ [0]
+    (.str "/img/a.png".toList .nil)
+    (.str "/img/x%20,".toList .nil)
     (by decide +kernel)
 
 /-- Ad hoc: `ls | wc -l` and a newline in a name. -/

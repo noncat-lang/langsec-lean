@@ -63,7 +63,10 @@ check_module Nonject.Examples.UrlSpecs '{"searchLink": "proved",
   "userLinkHtmlOnly": "counterexample", "fileLinkQuote": "counterexample",
   "userLinkComponent": "counterexample", "userLinkId": "proved", "imageLink": "proved",
   "nextParamEncodeUri": "counterexample", "homepageRaw": "counterexample",
-  "apiRequest": "proved", "apiRequestJava": "proved", "scriptUrl": "no-contract"}'
+  "apiRequest": "proved", "apiRequestJava": "proved", "scriptUrl": "no-contract",
+  "backendFileQuote": "counterexample", "backendFileId": "proved",
+  "servletImageSpring": "counterexample", "servletImageComponent": "proved",
+  "imageSrcset": "proved", "imageSrcsetEncodeUri": "counterexample"}'
 
 lake build CheckFixtures.Sorry >/dev/null 2>&1 || true
 out=$(lake exe check --json CheckFixtures.Sorry || true)
@@ -107,9 +110,15 @@ PY
 out=$(lake exe check --json --kernel Nonject.Examples.UrlSpecs || true)
 python3 - "$out" <<'PY'
 import json, sys
-r = {r["decl"]: r for r in json.loads(sys.argv[1])}["Nonject.Examples.userLinkComponent"]
+rs = {r["decl"]: r for r in json.loads(sys.argv[1])}
+r = rs["Nonject.Examples.userLinkComponent"]
 assert r["status"] == "counterexample" and r["kernel"] == "checked" and r["path"] == [0], r
 assert "not_sound_at _ [0]" in r["theorem"] and '".."' in r["theorem"], r
+# A srcset whose URLs are nested sites written as they are: proved, and its
+# counterexample's value is a text the URL's site writes.
+assert rs["Nonject.Examples.imageSrcset"]["kernel"] == "checked", rs["Nonject.Examples.imageSrcset"]
+r = rs["Nonject.Examples.imageSrcsetEncodeUri"]
+assert r["kernel"] == "checked" and r["path"] == [0] and '"/img/x%20,"' in r["theorem"], r
 PY
 
 # Guards whose compiled code (implemented_by) is not their definition: proved and a
