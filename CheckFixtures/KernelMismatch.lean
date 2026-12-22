@@ -1,4 +1,4 @@
-import LangSec
+import Nonject
 
 /-!
 A specification whose compiled code and whose definition disagree: the compiled
@@ -7,7 +7,7 @@ A specification whose compiled code and whose definition disagree: the compiled
 it. Built and checked by `scripts/test-check.sh`.
 -/
 
-open LangSec LangSec.Fmt LangSec.Fmt.Blocks
+open Nonject Nonject.Fmt Nonject.Fmt.Blocks
 
 /-- `.raw` for the kernel, `ls -b` when compiled. -/
 @[implemented_by Coreutils.lsB]

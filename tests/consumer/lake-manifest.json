@@ -3,7 +3,7 @@
  "packages":
  [{"type": "path",
    "scope": "",
-   "name": "langsec",
+   "name": "nonject",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
    "dir": "../..",

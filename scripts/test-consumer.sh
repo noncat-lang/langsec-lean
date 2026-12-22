@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration test: uses LangSec from another Lake project (tests/consumer), the way
+# Integration test: uses nonject from another Lake project (tests/consumer), the way
 # another repository would, and checks the verdicts and differential tests for its
 # Python, Java and TypeScript code (SQL), and for Java code that builds HTML with +,
 # with a hand-written escaper and with the OWASP Java Encoder (downloaded from Maven

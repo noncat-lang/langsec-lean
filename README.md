@@ -1,10 +1,16 @@
-# LangSec
+# nonject
 
 A Lean 4 package for proving that software is free of injection
 vulnerabilities. Lean is used only as the proof language; the software being
 checked can be written in any language. See [`docs/design.md`](docs/design.md).
 
-The statement LangSec proves for a site: for every value the program's guards let
+nonject covers one part of [language-theoretic security (LangSec)](http://langsec.org/):
+injection freedom of the text a program builds and another system parses. LangSec as
+a whole is much broader; in particular, it is also about how programs recognize and
+validate their own input. The name is short for *non-injection*; the Lean modules and
+the namespace are called `Nonject`.
+
+The statement nonject proves for a site: for every value the program's guards let
 through, the consumer of the text (a database, a shell, a browser, or other code
 such as `split(",")` or `wc -l`) reads the same sequence of tokens as for harmless
 placeholders, and each value's token holds exactly that value, decoded. Nobody
@@ -14,12 +20,12 @@ real system or runtime in CI.
 
 Status (design version 2, see `docs/design.md` §14):
 
-- the core (`LangSec/Fmt/`): templates with holes, `join` and terminated lists,
+- the core (`Nonject/Fmt/`): templates with holes, `join` and terminated lists,
   nested languages, opaque tokens; guards as replacement tables, regular
   validators and guarded alternatives; `SiteSpec.verdict_sound` proves that a
   `proved` verdict means the statement above, and `SiteSpec.sound_of_isProved`
   gives it as a theorem checked by the kernel (`decide +kernel`);
-- building blocks (`LangSec/Fmt/Blocks*.lean`): PostgreSQL and MySQL, `sh -c`
+- building blocks (`Nonject/Fmt/Blocks*.lean`): PostgreSQL and MySQL, `sh -c`
   command lines, HTML, JSON (`json.loads`, `JSON.parse`), URLs (also nested in
   HTML `href`/`src`), coreutils lines and NUL
   records, Python `split`, `splitlines` and `csv.reader`, Java `split`, with the
@@ -31,25 +37,25 @@ Status (design version 2, see `docs/design.md` §14):
   TypeScript (`examples/`), and integration tests from other Lake projects
   (`tests/consumer/`, `tests/git-consumer/`, a Spring Boot app);
 - the version 1 models of SQL, the shell and HTML are test oracles only
-  (`LangSecTest/Reference/`): `lake exe reference-compare` checks in CI that the
+  (`NonjectTest/Reference/`): `lake exe reference-compare` checks in CI that the
   building blocks agree with them.
 
 ## Build
 
 ```sh
 lake build --wfail       # builds and runs the tests; warnings (including `sorry`) fail the build
-lake exe axiom-audit     # fails if any LangSec declaration uses sorry or a non-standard axiom
+lake exe axiom-audit     # fails if any nonject declaration uses sorry or a non-standard axiom
 ```
 
-## Using LangSec from another project
+## Using nonject from another project
 
 Add it as a dependency in the project's `lakefile.toml`, with the same
 `lean-toolchain` as this repository:
 
 ```toml
 [[require]]
-name = "langsec"
-git = "https://github.com/noncat-lang/langsec-lean"
+name = "nonject"
+git = "https://github.com/noncat-lang/nonject"
 rev = "main"   # better: pin a commit
 ```
 
@@ -60,18 +66,18 @@ with the OWASP Java Encoder), and their models; `scripts/test-consumer.sh` runs 
 in CI. `scripts/test-spring.sh` adds a Spring Boot app (`tests/consumer/spring`)
 and sends it real requests: the counterexamples inject, the proved sites keep
 their structure. Both use a path dependency; `scripts/test-git-consumer.sh [REV]`
-also checks the real thing: a fresh project that requires LangSec by git URL at a
+also checks the real thing: a fresh project that requires nonject by git URL at a
 pushed commit (CI passes the commit under test), builds a SQL, a shell and an HTML
 site against it, and runs `lake exe check` and `lake exe difftest` there.
 
 ## Checking a program's sites
 
 Describe each site, a place where the program builds text from constant parts and
-values, as a `LangSec.Fmt.SiteSpec` in a Lean module, build it, and run the checker:
+values, as a `Nonject.Fmt.SiteSpec` in a Lean module, build it, and run the checker:
 
 ```lean
-import LangSec
-open LangSec LangSec.Core LangSec.Fmt LangSec.Encoder
+import Nonject
+open Nonject Nonject.Core Nonject.Fmt Nonject.Encoder
 
 /-- `find_user` in db.py: `"... name = '" + name.replace("'", "''") + "'"`. -/
 def findUser : Fmt.SiteSpec where
@@ -99,9 +105,9 @@ or `REJECTED` (its proofs use `sorry` or a non-standard axiom). The exit code is
 only if every site is proved. Examples of every verdict:
 
 ```sh
-lake exe check LangSec.Examples.Specs LangSec.Examples.ShellSpecs LangSec.Examples.HtmlSpecs \
-  LangSec.Examples.JsonSpecs
-lake exe check LangSec.Examples.AdHoc   # ls | wc -l, vls, CSV with join/split, no contract
+lake exe check Nonject.Examples.Specs Nonject.Examples.ShellSpecs Nonject.Examples.HtmlSpecs \
+  Nonject.Examples.JsonSpecs
+lake exe check Nonject.Examples.AdHoc   # ls | wc -l, vls, CSV with join/split, no contract
 ```
 
 The checker computes the verdict by running `SiteSpec.verdict` as compiled code;
@@ -116,7 +122,7 @@ theorem findCustomer_sound : findCustomer.Sound :=
 ```
 
 This works for every building block (a second or a few for the sites in
-`LangSec.Examples.Kernel`); it may need `set_option maxRecDepth 100000`.
+`Nonject.Examples.Kernel`); it may need `set_option maxRecDepth 100000`.
 
 A template is a list of parts: constant text, `.hole guard`, `.join sep [...]`
 (with `nonEmpty := true` if the program never writes an empty list),
@@ -129,7 +135,7 @@ characters outside ASCII as `\u` escapes, as `json.dumps` does, `.pescape t` as 
 percent escapes, as URL encoders do), `.raw`. A consumer that matches no
 building block is written as a `Fmt.Desc.Desc`, a small state machine with a
 stack for nesting; see
-`vlsReader` in `LangSec/Examples/AdHoc.lean`. The skill
+`vlsReader` in `Nonject/Examples/AdHoc.lean`. The skill
 (`.claude/skills/verify-injection/SKILL.md`) has the catalogue of blocks and
 ready-made guards.
 
@@ -150,7 +156,7 @@ function. It reads `{"input": "..."}` lines on stdin and answers each with
 stdout. A consumer written as a `Desc` is compared with the real reader the same
 way (`lake exe difftest --consumer Module Decl -- command`, answers
 `{"tokens": [[kind, content], ...]}`). See `tests/difftest/` for adapters, and
-`LangSec/Check/DiffTest.lean` for the options (`--count`, `--seed`,
+`Nonject/Check/DiffTest.lean` for the options (`--count`, `--seed`,
 `--max-mismatches`).
 
 ## Testing the building blocks against the real systems
@@ -186,4 +192,4 @@ counted, not compared.
 
 Lean version: see `lean-toolchain`. No dependencies beyond Lean itself: no
 Mathlib, no Batteries. Random inputs for the differential test come from a small
-generator of our own (`LangSec/DiffTest.lean`).
+generator of our own (`Nonject/DiffTest.lean`).

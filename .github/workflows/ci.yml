@@ -11,7 +11,7 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_PASSWORD: langsec
+          POSTGRES_PASSWORD: nonject
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
@@ -19,10 +19,10 @@ jobs:
       mysql:
         image: mysql:8.4
         env:
-          MYSQL_ROOT_PASSWORD: langsec
+          MYSQL_ROOT_PASSWORD: nonject
         ports: ["3306:3306"]
         options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -plangsec"
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pnonject"
           --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v4
@@ -43,10 +43,10 @@ jobs:
         env:
           PGHOST: 127.0.0.1
           PGUSER: postgres
-          PGPASSWORD: langsec
+          PGPASSWORD: nonject
           MYSQL_HOST: 127.0.0.1
           MYSQL_USER: root
-          MYSQL_PASSWORD: langsec
+          MYSQL_PASSWORD: nonject
         run: |
           python3 -m pip install --quiet "psycopg[binary]" pymysql
           scripts/test-databases.sh
@@ -67,11 +67,11 @@ jobs:
         run: scripts/test-blocks.sh
       - name: Demos
         run: scripts/test-demos.sh
-      - name: Integration test (LangSec as a dependency)
+      - name: Integration test (nonject as a dependency)
         run: scripts/test-consumer.sh
       - name: Integration test (Spring Boot app)
         run: scripts/test-spring.sh
-      - name: Integration test (LangSec by git URL, this commit)
+      - name: Integration test (nonject by git URL, this commit)
         env:
-          LANGSEC_GIT_URL: ${{ github.event.pull_request.head.repo.clone_url || format('{0}/{1}', github.server_url, github.repository) }}
+          NONJECT_GIT_URL: ${{ github.event.pull_request.head.repo.clone_url || format('{0}/{1}', github.server_url, github.repository) }}
         run: scripts/test-git-consumer.sh "${{ github.event.pull_request.head.sha || github.sha }}"

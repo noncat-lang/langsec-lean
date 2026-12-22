@@ -1,4 +1,4 @@
-import LangSec
+import Nonject
 
 /-!
 # Model of `tests/consumer/spring/` (a Spring Boot app)
@@ -17,7 +17,7 @@ import LangSec
 
 namespace Consumer.Spring
 
-open LangSec LangSec.Fmt
+open Nonject Nonject.Fmt
 
 def greeting : Fmt.SiteSpec where
   name := "spring: ShopController.greeting"

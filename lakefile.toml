@@ -1,13 +1,13 @@
-name = "langsec"
+name = "nonject"
 version = "0.1.0"
-defaultTargets = ["LangSec", "LangSecTest", "Demo", "check", "difftest", "axiom-audit", "db-cases", "shell-cases", "html-cases", "block-cases", "reference-compare"]
+defaultTargets = ["Nonject", "NonjectTest", "Demo", "check", "difftest", "axiom-audit", "db-cases", "shell-cases", "html-cases", "block-cases", "reference-compare"]
 
 [[lean_lib]]
-name = "LangSec"
+name = "Nonject"
 
 # Tests: each is a `#guard`, so a failing test fails the build.
 [[lean_lib]]
-name = "LangSecTest"
+name = "NonjectTest"
 
 # Lean models of the demo programs in examples/; see examples/README.md.
 [[lean_lib]]
@@ -22,47 +22,47 @@ name = "CheckFixtures"
 # Reports, for each query site, whether it is proved safe or has a counterexample.
 [[lean_exe]]
 name = "check"
-root = "LangSec.Check.Main"
+root = "Nonject.Check.Main"
 supportInterpreter = true
 
 # Compares a hole's real encoder or validator with its Lean model.
 [[lean_exe]]
 name = "difftest"
-root = "LangSec.Check.DiffTest"
+root = "Nonject.Check.DiffTest"
 supportInterpreter = true
 
-# Fails if any declaration in `LangSec` depends on `sorry` or a non-standard axiom.
+# Fails if any declaration in `Nonject` depends on `sorry` or a non-standard axiom.
 [[lean_exe]]
 name = "axiom-audit"
-root = "LangSec.AxiomAudit"
+root = "Nonject.AxiomAudit"
 supportInterpreter = true
 
 # Writes test cases that compare the lexer model with real databases; see
 # scripts/test-databases.sh.
 [[lean_exe]]
 name = "db-cases"
-root = "LangSec.Check.DbCases"
+root = "Nonject.Check.DbCases"
 
 # Writes test cases that compare the shell model with real shells; see
 # scripts/test-shells.sh.
 [[lean_exe]]
 name = "shell-cases"
-root = "LangSec.Check.ShellCases"
+root = "Nonject.Check.ShellCases"
 
 # Writes test cases that compare the HTML model with html5lib; see
 # scripts/test-html.sh.
 [[lean_exe]]
 name = "html-cases"
-root = "LangSec.Check.HtmlCases"
+root = "Nonject.Check.HtmlCases"
 
 # Writes test cases that compare the building blocks with the real functions; see
 # scripts/test-blocks.sh.
 [[lean_exe]]
 name = "block-cases"
-root = "LangSec.Check.BlockCases"
+root = "Nonject.Check.BlockCases"
 
 # Compares the building blocks of SQL, the shell and HTML with the version 1 models,
-# kept as reference oracles in LangSecTest/Reference.
+# kept as reference oracles in NonjectTest/Reference.
 [[lean_exe]]
 name = "reference-compare"
-root = "LangSecTest.Reference.Main"
+root = "NonjectTest.Reference.Main"

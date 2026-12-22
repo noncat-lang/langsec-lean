@@ -1,4 +1,4 @@
-import LangSec
+import Nonject
 
 /-!
 # Model of `tests/consumer/java/OrderRepository.java`
@@ -9,7 +9,7 @@ inside double quotes (MySQL strings).
 
 namespace Consumer.Java
 
-open LangSec LangSec.Core LangSec.Fmt LangSec.Encoder
+open Nonject Nonject.Core Nonject.Fmt Nonject.Encoder
 
 /-- `escapeMysql`: the replacements of its `switch`. -/
 def escapeMysql : Table := .ofStrings
