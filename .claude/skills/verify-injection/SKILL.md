@@ -1,23 +1,23 @@
 ---
 name: verify-injection
-description: Prove with Lean and the LangSec package that the text a program builds from strings is free of injection, or find a concrete attack. Covers SQL, `sh -c` command lines and HTML, and ad hoc formats read back by other code (lines for `wc -l`, `",".join` read with `split(",")`, CSV, log lines, a hand-written reader). Use when asked to check existing code for SQL injection, command injection, XSS or broken record formats, or when writing new code that builds such text, in any language (Java, TypeScript, Python, ...).
+description: Prove with Lean and the nonject package that the text a program builds from strings is free of injection, or find a concrete attack. Covers SQL, `sh -c` command lines and HTML, and ad hoc formats read back by other code (lines for `wc -l`, `",".join` read with `split(",")`, CSV, log lines, a hand-written reader). Use when asked to check existing code for SQL injection, command injection, XSS or broken record formats, or when writing new code that builds such text, in any language (Java, TypeScript, Python, ...).
 ---
 
-# Verify the text a program builds with LangSec
+# Verify the text a program builds with nonject
 
 You model each place where the program builds text from constant parts and
-values (a *site*) as a Lean `LangSec.Fmt.SiteSpec`, let Lean decide whether it is
+values (a *site*) as a Lean `Nonject.Fmt.SiteSpec`, let Lean decide whether it is
 injection-free, and test that your model matches the real code. Read
 `docs/design.md` once for the background.
 
 The ground rule: **you may change the program, never the check.** A failing
 check is information. Do not weaken the model, the guards, the tests or the
-LangSec library to get a green result.
+nonject library to get a green result.
 
 What `PROVED` means: for every value the guards let through, the consumer reads
 the text as the same sequence of tokens as with harmless placeholders, and each
 value's token holds exactly that value, decoded (statement (R), proved by
-`SiteSpec.verdict_sound`). The expected tokens are computed by LangSec, never
+`SiteSpec.verdict_sound`). The expected tokens are computed by nonject, never
 written by you.
 
 ## 1. Find the sites and their consumers
@@ -47,7 +47,7 @@ keeps the value out of the query text. Note them as safe by assumption.
 ## 2. Write the model
 
 If the project has no Lean setup yet, add a small Lake project next to the code
-(for example in `langsec/`), with the same `lean-toolchain` as LangSec and this
+(for example in `nonject/`), with the same `lean-toolchain` as nonject and this
 `lakefile.toml`:
 
 ```toml
@@ -55,8 +55,8 @@ name = "model"
 defaultTargets = ["Model"]
 
 [[require]]
-name = "langsec"
-git = "https://github.com/noncat-lang/langsec-lean"
+name = "nonject"
+git = "https://github.com/noncat-lang/nonject"
 rev = "main"   # better: pin a commit
 
 [[lean_lib]]
@@ -64,12 +64,12 @@ name = "Model"
 ```
 
 Run `lake update` once, then put the specifications in modules of `Model`.
-`tests/consumer/` in the LangSec repository is a complete example for Python,
-Java and TypeScript code; `examples/lean/Demo/` and `LangSec/Examples/` have more.
+`tests/consumer/` in the nonject repository is a complete example for Python,
+Java and TypeScript code; `examples/lean/Demo/` and `Nonject/Examples/` have more.
 
 ```lean
-import LangSec
-open LangSec LangSec.Core LangSec.Fmt LangSec.Encoder
+import Nonject
+open Nonject Nonject.Core Nonject.Fmt Nonject.Encoder
 
 /-- `escape_sql` in src/db.py: doubles single quotes. -/
 def escapeSql : Table := .ofStrings [('\'', "''")]
@@ -111,8 +111,8 @@ compared with the real system or runtime in CI.
 A consumer that matches no block (a hand-written reader, a loop over
 characters, a regular expression with groups) is written as a `Desc`: states,
 characters and actions (keep a character, drop it, add decoded text, close the
-token, emit a separator, push a return state or pop one for nesting, fail). `vlsReader` in `LangSec/Examples/AdHoc.lean` and
-`cronLine` in `LangSecTest/Fmt/Nest.lean` are examples; `Blocks.Json.document`
+token, emit a separator, push a return state or pop one for nesting, fail). `vlsReader` in `Nonject/Examples/AdHoc.lean` and
+`cronLine` in `NonjectTest/Fmt/Nest.lean` are examples; `Blocks.Json.document`
 shows nesting with the stack. Model the reader as it
 is, including what it rejects; let it fail (`.fail "..."`) on whatever you do
 not model. Then test it against the real reader (step 4). Only deterministic,
@@ -148,7 +148,7 @@ should do:
 | The code | Guard |
 |---|---|
 | a character-replacement escaper | `.table t`, with `t` listing every replacement |
-| a check (`isdigit`, `re.fullmatch`, length, `startswith`) | `.regex r`, the exact set of accepted values as a regular expression (`LangSec.Core.Regex`) |
+| a check (`isdigit`, `re.fullmatch`, length, `startswith`) | `.regex r`, the exact set of accepted values as a regular expression (`Nonject.Core.Regex`) |
 | an escaper that chooses the spelling by the value (CSV minimal quoting, `shlex.quote`) | `.branches [...]`: each branch `{ cond, pre, codec, post }` |
 | nothing | `.raw` |
 

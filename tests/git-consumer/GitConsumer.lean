@@ -1,16 +1,16 @@
-import LangSec
+import Nonject
 
 /-!
-# A project that requires LangSec by git URL
+# A project that requires nonject by git URL
 
 Used by `scripts/test-git-consumer.sh`, which puts this module into a fresh Lake
-project whose `lakefile.toml` requires LangSec with `git = ...` and `rev = <the
+project whose `lakefile.toml` requires nonject with `git = ...` and `rev = <the
 commit under test>`. One site per target.
 -/
 
 namespace GitConsumer
 
-open LangSec LangSec.Fmt LangSec.Encoder
+open Nonject Nonject.Fmt Nonject.Encoder
 
 def quoteDoubling : Table := .ofStrings [('\'', "''")]
 

@@ -1,11 +1,11 @@
-import LangSec
+import Nonject
 
 /-!
 A shell specification that depends on `sorry`. `lake exe check` must reject it; see
 `CheckFixtures/Sorry.lean`.
 -/
 
-open LangSec LangSec.Fmt
+open Nonject Nonject.Fmt
 
 def sorryShellSite : SiteSpec where
   name := "guard chosen with a proof by sorry"

@@ -1,4 +1,4 @@
-import LangSec
+import Nonject
 
 /-!
 # Model of `tests/consumer/typescript/catalog.ts`
@@ -9,7 +9,7 @@ pattern, and a hole in identifier position.
 
 namespace Consumer.TypeScript
 
-open LangSec LangSec.Core LangSec.Fmt LangSec.Encoder
+open Nonject Nonject.Core Nonject.Fmt Nonject.Encoder
 
 /-- `escapeString`: backslash, then single quote, escaped with a backslash. -/
 def escapeString : Table := .ofStrings [('\\', "\\\\"), ('\'', "\\'")]

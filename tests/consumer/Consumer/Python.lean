@@ -1,9 +1,9 @@
-import LangSec
+import Nonject
 
 /-!
 # Model of `tests/consumer/python/app.py`
 
-Built only from LangSec's building blocks (`Fmt.Blocks.Sql`), with the guards the
+Built only from nonject's building blocks (`Fmt.Blocks.Sql`), with the guards the
 code uses written as a table and a regular validator, and user-side theorems about
 one site (one of them checked by the kernel), to check that the public API works from
 another project.
@@ -11,7 +11,7 @@ another project.
 
 namespace Consumer.Python
 
-open LangSec LangSec.Core LangSec.Fmt LangSec.Encoder
+open Nonject Nonject.Core Nonject.Fmt Nonject.Encoder
 
 /-- `escape_literal`: `s.replace("'", "''")`. -/
 def escapeLiteral : Table := .ofStrings [('\'', "''")]
@@ -42,7 +42,7 @@ def findOrderByRef : Fmt.SiteSpec where
   fmt := Blocks.Sql.postgres.format
   parts := ["SELECT * FROM orders WHERE ref = ", .hole .raw]
 
-/-- A user-side theorem, using only LangSec's public API: once `lake exe check` has
+/-- A user-side theorem, using only nonject's public API: once `lake exe check` has
 computed the verdict `proved`, every value `escape_literal` lets through gives a query
 that lexes to the skeleton with the value in its place. -/
 theorem findCustomer_safe {A : Analysis findCustomer.fmt Hole}

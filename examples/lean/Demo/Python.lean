@@ -1,4 +1,4 @@
-import LangSec
+import Nonject
 
 /-!
 # Model of `examples/python/app.py`
@@ -9,7 +9,7 @@ does, as confirmed by `lake exe difftest` with `examples/python/adapter.py`.
 
 namespace Demo.Python
 
-open LangSec LangSec.Fmt LangSec.Encoder
+open Nonject Nonject.Fmt Nonject.Encoder
 
 /-- `escape_sql_string`: `s.replace("'", "''")`. -/
 def escapeSqlString : Table := .ofStrings [('\'', "''")]

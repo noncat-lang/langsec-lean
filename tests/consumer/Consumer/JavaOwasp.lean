@@ -1,10 +1,10 @@
-import LangSec
+import Nonject
 
 /-!
 # Model of `tests/consumer/java/ProductPage.java`
 
 HTML built with `+` in Java, with the OWASP Java Encoder (`org.owasp.encoder.Encode`)
-instead of a hand-written escaper. LangSec has its encoders as tables
+instead of a hand-written escaper. nonject has its encoders as tables
 (`Blocks.Html.owaspForHtml`, `Blocks.Html.owaspForHtmlContent`, `Blocks.Html.owaspForHtmlAttribute`); they
 write a space for control characters, which the tables say with `subst`.
 
@@ -15,7 +15,7 @@ write a space for control characters, which the tables say with `subst`.
 
 namespace Consumer.JavaOwasp
 
-open LangSec LangSec.Fmt
+open Nonject Nonject.Fmt
 
 def title : Fmt.SiteSpec where
   name := "consumer: ProductPage.title"

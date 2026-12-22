@@ -1,4 +1,4 @@
-import LangSec
+import Nonject
 
 /-!
 # Model of `examples/java/App.java`
@@ -9,7 +9,7 @@ does, as confirmed by `lake exe difftest` with `examples/java/Adapter.java`.
 
 namespace Demo.Java
 
-open LangSec LangSec.Fmt LangSec.Encoder
+open Nonject Nonject.Fmt Nonject.Encoder
 
 /-- `escapeSqlString`: `s.replace("'", "''")`. -/
 def escapeSqlString : Table := .ofStrings [('\'', "''")]
