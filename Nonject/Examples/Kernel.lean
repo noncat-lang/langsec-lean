@@ -94,6 +94,10 @@ theorem pyCsvRow_sound : AdHoc.pyCsvRow.Sound :=
 theorem downloadDropControls_sound : AdHoc.downloadDropControls.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
 
+/-- Ad hoc: the data of a server-sent event, `\r\n` as one line break. -/
+theorem sseData_sound : AdHoc.sseData.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
 /-- Ad hoc: `", ".join` and `split(", ")`, names without `", "`. -/
 theorem pyJoinCommaSpace_sound : AdHoc.pyJoinCommaSpace.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)

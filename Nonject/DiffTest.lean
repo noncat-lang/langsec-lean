@@ -110,9 +110,9 @@ def Answer.onlyModel (model real : Answer) : Bool :=
 /-! ## Pairs of characters -/
 
 /-- The characters a guard treats specially: line breaks, the characters its codecs
-replace, then those its conditions mention. -/
+rewrites or replaces, then those its conditions mention. -/
 def pairChars (g : Fmt.Guard) : List Char :=
-  (['\r', '\n'] ++ g.bs.flatMap (·.codec.keys) ++ g.bs.flatMap (·.cond.mentioned)).eraseDups
+  (['\r', '\n'] ++ g.rules.flatMap (·.1) ++ g.bs.flatMap (·.codec.keys) ++ g.bs.flatMap (·.cond.mentioned)).eraseDups
 
 /-- Inputs for code that looks at two neighbouring characters (`\r\n` as one line break),
 which a model that writes one character at a time does not describe. Random characters
@@ -131,10 +131,14 @@ def pairInputs (cs : List Char) (seed : UInt64) : List (List Char) := Id.run do
     out := (t.take k ++ [x, y] ++ t.drop k) :: out
   return out.reverse
 
+/-- The texts a guard rewrites, alone, between letters, and twice in a row. -/
+def ruleInputs (g : Fmt.Guard) : List (List Char) :=
+  g.rules.flatMap fun (a, _) => [a, ['a'] ++ a ++ ['b'], a ++ a]
+
 /-- The inputs for one hole: `inputs`, then pairs of the characters its guard treats
-specially. -/
+specially and the texts it rewrites. -/
 def guardInputs (g : Fmt.Guard) (seed : UInt64) (count : Nat) : List (List Char) :=
-  inputs seed count ++ pairInputs (pairChars g) seed
+  inputs seed count ++ pairInputs (pairChars g) seed ++ ruleInputs g
 
 /-! ## Whole sites -/
 

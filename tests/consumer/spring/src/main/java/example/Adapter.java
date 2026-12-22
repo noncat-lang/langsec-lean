@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import org.springframework.web.util.HtmlUtils;
 import org.springframework.web.util.UriUtils;
 
@@ -11,9 +12,10 @@ import org.springframework.web.util.UriUtils;
  * Adapter for {@code lake exe difftest}: reads {"input": ...} lines and answers with
  * {"output": ...} from HtmlUtils.htmlEscape(s) (FUNCTION htmlEscape) or
  * HtmlUtils.htmlEscape(s, "UTF-8") (FUNCTION htmlEscapeUtf8) or
- * UriUtils.encodePathSegment(s, UTF_8) (FUNCTION encodePathSegment). For the whole header
- * of ShopController.attachment(s) (FUNCTION attachment), with {@code difftest --site}: reads
- * {"inputs": [...]} lines with one value and answers with {"text": ...}.
+ * UriUtils.encodePathSegment(s, UTF_8) (FUNCTION encodePathSegment). For whole
+ * sites, with {@code difftest --site}: ShopController's attachment(s), script(s) and event(s)
+ * (FUNCTION attachment, script, event); reads {"inputs": [...]} lines with one value and
+ * answers with {"text": ...}.
  */
 public final class Adapter {
   private Adapter() {}
@@ -23,6 +25,7 @@ public final class Adapter {
     BufferedReader in =
         new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
     PrintStream out = new PrintStream(System.out, false, StandardCharsets.UTF_8);
+    String field = Set.of("attachment", "script", "event").contains(function) ? "text" : "output";
     String line;
     while ((line = in.readLine()) != null) {
       String value = readInput(line);
@@ -32,9 +35,10 @@ public final class Adapter {
             case "htmlEscapeUtf8" -> HtmlUtils.htmlEscape(value, "UTF-8");
             case "encodePathSegment" -> UriUtils.encodePathSegment(value, StandardCharsets.UTF_8);
             case "attachment" -> ShopController.attachment(value);
+            case "script" -> new ShopController().script(value);
+            case "event" -> ShopController.event(value);
             default -> throw new IllegalArgumentException("unknown function: " + function);
           };
-      String field = function.equals("attachment") ? "text" : "output";
       out.println("{\"" + field + "\": " + jsonString(result) + "}");
       out.flush();
     }

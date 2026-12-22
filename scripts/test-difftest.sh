@@ -51,6 +51,7 @@ expect_consumer 0 Nonject.Examples.AdHoc Nonject.Examples.AdHoc.vlsReader vls_re
 expect_consumer 1 Nonject.Examples.AdHoc Nonject.Examples.AdHoc.vlsReader vls_reader_no_hex.py
 expect_consumer 0 Nonject.Fmt.Blocks Nonject.Fmt.Blocks.Py.csvReader py_csv_reader.py
 expect_consumer 0 Nonject.Examples.AdHoc Nonject.Examples.AdHoc.contentDisposition content_disposition_reader.py
+expect_consumer 0 Nonject.Examples.AdHoc Nonject.Examples.AdHoc.serverSentEvents sse_reader.py
 
 # Any options and arguments: the exit code, and a text in the output.
 expect_run() {
@@ -72,6 +73,10 @@ for seed in 1 2 3 4 5; do
   expect_run 1 'MISMATCH  input "a\x0d\nb"' --seed "$seed" --max-mismatches 1000 $t $t.sseData 0 -- \
     python3 tests/difftest/sse_data.py
 done
+
+# The model that rewrites \r\n first is right.
+expect_run 0 ", 0 mismatches" Nonject.Examples.AdHoc Nonject.Examples.AdHoc.sseData 0 -- \
+  python3 tests/difftest/sse_data.py
 
 # A model that accepts more than the code: a mismatch, except with --superset. A model that
 # accepts less, or writes another text, stays a mismatch.

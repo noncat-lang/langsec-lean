@@ -146,7 +146,8 @@ read back as: `(c, [])` if dropped), `.regex r` (a
 validator), `.branches [...]` (an encoder that chooses the spelling by the value,
 such as CSV quoting or `shlex.quote`; a branch's codec `.uescape t` writes the
 characters outside ASCII as `\u` escapes, as `json.dumps` does, `.pescape t` as UTF-8
-percent escapes, as URL encoders do), `.raw`. A consumer that matches no
+percent escapes, as URL encoders do), `.replace [("\r\n", "\n")] g` (replace texts of
+several characters first, then treat the result with `g`), `.raw`. A consumer that matches no
 building block is written as a `Fmt.Desc.Desc`, a small state machine with a
 stack for nesting; see
 `vlsReader` in `Nonject/Examples/AdHoc.lean`. The skill

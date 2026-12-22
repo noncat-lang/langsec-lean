@@ -8,13 +8,16 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.web.util.HtmlUtils;
+import org.springframework.web.util.JavaScriptUtils;
 import org.springframework.web.util.UriUtils;
 
 /**
  * Builds HTML with + and Spring's HtmlUtils, the way many controllers do; and a URL path
  * with UriUtils.encodePathSegment, which the app then serves itself; and a header with
- * ContentDisposition.
+ * ContentDisposition, a string in a script with JavaScriptUtils, and a server-sent event.
  */
 @RestController
 public class ShopController {
@@ -66,6 +69,21 @@ public class ShopController {
   /** The header for a download with the file name NAME. */
   static String attachment(String name) {
     return ContentDisposition.attachment().filename(name).build().toString();
+  }
+
+  @GetMapping(value = "/script", produces = "text/html")
+  public String script(@RequestParam String name) {
+    return "<script>var user = '" + JavaScriptUtils.javaScriptEscape(name) + "';</script>";
+  }
+
+  /** The text of the event that SseEmitter sends for DATA. */
+  static String event(String data) {
+    StringBuilder out = new StringBuilder();
+    for (ResponseBodyEmitter.DataWithMediaType part :
+        SseEmitter.event().name("message").data(data).build()) {
+      out.append(part.getData());
+    }
+    return out.toString();
   }
 
   /** The image file the app would serve for /img/FILE: the file name as Spring reads it. */

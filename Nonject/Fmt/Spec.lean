@@ -471,6 +471,10 @@ def droppedValues (g : Guard) : List (List Char) :=
   let cs := (g.bs.flatMap fun b => b.codec.keys.filter fun c => (b.codec.apply c).isEmpty).eraseDups
   (cs.take 8).flatMap fun c => [[c], ['x', c, 'x']]
 
+/-- Values for a guard that rewrites texts: each text it replaces. -/
+def rewrittenValues (g : Guard) : List (List Char) :=
+  (g.rules.take 8).flatMap fun (a, _) => [a, ['x'] ++ a ++ ['x']]
+
 /-- Positions where the tokens of two lexings differ. -/
 def diffPositions {F : Format} (a b : List F.L.Tok) : List Nat :=
   ((a.zip b).zipIdx.filter fun ((x, y), _) => x ≠ y).map (·.2)
@@ -496,7 +500,7 @@ def searchHole (i : Nat) (n : Nat) : Option (Counterexample s.fmt) :=
   | some (vb, bt, at') =>
     let free := diffPositions bt at'
     let g := ((holesOf s.tmpl).find? (·.idx = i)).map (·.guard)
-    let found := (attackValues F [] ++ (g.map droppedValues).getD []).filterMap fun a =>
+    let found := (attackValues F [] ++ (g.map fun g => droppedValues g ++ rewrittenValues g).getD []).filterMap fun a =>
       -- A nested site's value: the text of the inner site with the attack in its holes.
       -- A validator's: the attack inside a value it lets through, if it rejects the
       -- attack.
@@ -638,7 +642,7 @@ def problem (A : Analysis s.fmt Hole) (inner : SiteSpec → Outcome) : Option Pr
   let nested := s.nests.findSome? fun n =>
     match (s.guards[n.hole]?).bind Guard.codec? with
     | none => some (Problem.notProved
-        s!"hole {n.hole}: the guard's branches read the text back differently; a nested site needs one codec for all branches")
+        s!"hole {n.hole}: the guard rewrites the text first, or its branches read it back differently; a nested site needs one codec for the whole text")
     | some k =>
       match inner (s.innerSite n k) with
       | .proved => none
@@ -892,7 +896,7 @@ theorem nest_raw_accepted {F : Format} {body : List Part} {v : Val}
   have h := Tmpl.textRegex_accepts (out := fun h : Hole => h.guard.outRegex)
     (enc := (guardSem F).enc) (acc := (guardSem F).acc)
     (fun h x hx => h.guard.outRegex_accepts hx.2) _ v hv
-  simp only [nestGuard, Guard.regex, Guard.branchFor, Guard.bs]
+  simp only [nestGuard, Guard.regex, Guard.branchFor, Guard.bs, Guard.norm]
   simp [h]
 
 end SiteSpec
