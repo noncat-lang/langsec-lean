@@ -79,6 +79,7 @@ jobs:
           php-version: latest
           extensions: mysqli, pdo_mysql, pdo_pgsql, pdo_sqlite, sqlite3
           coverage: none
+          tools: composer
       - name: PHP blocks and guards against the latest PHP
         run: scripts/test-php.sh
       - name: Demos
@@ -87,6 +88,8 @@ jobs:
         run: scripts/test-consumer.sh
       - name: Integration test (Spring Boot app)
         run: scripts/test-spring.sh
+      - name: Integration test (Slim app)
+        run: scripts/test-slim.sh
       - name: Integration test (nonject by git URL, this commit)
         env:
           NONJECT_GIT_URL: ${{ github.event.pull_request.head.repo.clone_url || format('{0}/{1}', github.server_url, github.repository) }}

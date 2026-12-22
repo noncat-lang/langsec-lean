@@ -241,7 +241,7 @@ and at the oldest PHP version the project supports (`composer.json`):
 | `htmlentities($s)` since PHP 8.1; with `ENT_QUOTES` | `htmlentities` |
 | `strip_tags($s)` | `stripTagsOutput`: no escaper, only the texts it can return |
 | `addslashes`, `mysqli_real_escape_string` (inside `'...'`) | `addslashes`, `mysqliRealEscapeString` |
-| `$pdo->quote($s)` (writes the quotes too) | `pdoQuoteMysql`; `pdoQuote` for PostgreSQL and SQLite |
+| `$pdo->quote($s)` (writes the quotes too) | `pdoQuoteMysql`; `pdoQuote` for PostgreSQL and SQLite, whose drivers cut the value off at a NUL: the program must reject it, otherwise `difftest` fails |
 | `SQLite3::escapeString`, `pg_escape_string` | `sqliteEscapeString` |
 | `(int) $x`, `intval($x)`, `sprintf('%d', $x)` | `int` (may be negative) |
 | `ctype_digit($s)` | `ctypeDigit` |

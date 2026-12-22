@@ -38,7 +38,7 @@ Status (design version 2, see `docs/design.md` §14):
   `lake exe axiom-audit`, and the case generators for the CI comparisons;
 - the agent skill `.claude/skills/verify-injection/`, demos in Python, Java,
   TypeScript and PHP (`examples/`), and integration tests from other Lake projects
-  (`tests/consumer/`, `tests/git-consumer/`, a Spring Boot app);
+  (`tests/consumer/`, `tests/git-consumer/`, a Spring Boot app, a Slim app);
 - the version 1 models of SQL, the shell and HTML are test oracles only
   (`NonjectTest/Reference/`): `lake exe reference-compare` checks in CI that the
   building blocks agree with them.
@@ -65,11 +65,12 @@ rev = "main"   # better: pin a commit
 `lake exe check` and `lake exe difftest` then work from that project.
 `tests/consumer/` is such a project, with Python, Java and TypeScript code that
 builds SQL, Java code that builds HTML with `+` (with a hand-written escaper, and
-with the OWASP Java Encoder), a PHP shop (templates, CSV, a shell command), and their models; `scripts/test-consumer.sh` runs it
-in CI. `scripts/test-spring.sh` adds a Spring Boot app (`tests/consumer/spring`)
+with the OWASP Java Encoder), a PHP shop (templates, CSV, a shell command), and their
+models; `scripts/test-consumer.sh` runs it in CI. `scripts/test-spring.sh` adds a Spring Boot app (`tests/consumer/spring`)
 and sends it real requests: the counterexamples inject, the proved sites keep
 their structure, and Tomcat reads the paths of the URL block's cases as the block
-with `;` path parameters does. Both use a path dependency; `scripts/test-git-consumer.sh [REV]`
+with `;` path parameters does. `scripts/test-slim.sh` does the same with a PHP app
+(`tests/consumer/slim`: Slim, Twig, and SQL for SQLite). All use a path dependency; `scripts/test-git-consumer.sh [REV]`
 also checks the real thing: a fresh project that requires nonject by git URL at a
 pushed commit (CI passes the commit under test), builds a SQL, a shell and an HTML
 site against it, and runs `lake exe check` and `lake exe difftest` there.
