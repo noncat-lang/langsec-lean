@@ -51,5 +51,46 @@ expect_consumer 0 Nonject.Examples.AdHoc Nonject.Examples.AdHoc.vlsReader vls_re
 expect_consumer 1 Nonject.Examples.AdHoc Nonject.Examples.AdHoc.vlsReader vls_reader_no_hex.py
 expect_consumer 0 Nonject.Fmt.Blocks Nonject.Fmt.Blocks.Py.csvReader py_csv_reader.py
 
+# Any options and arguments: the exit code, and a text in the output.
+expect_run() {
+  local want=$1 text=$2; shift 2
+  local out got
+  out=$(lake exe difftest "$@" 2>&1)
+  got=$?
+  if [ "$got" -ne "$want" ] || [[ "$out" != *"$text"* ]]; then
+    echo "FAIL difftest $*: exit $got, expected $want and \"$text\" in:"
+    echo "$out" | tail -5
+    fail=1
+  fi
+}
+
+t=NonjectTest.DiffTest
+
+# An encoder that looks at two characters is found with the default settings, for any seed.
+for seed in 1 2 3 4 5; do
+  expect_run 1 'MISMATCH  input "a\x0d\nb"' --seed "$seed" --max-mismatches 1000 $t $t.sseData 0 -- \
+    python3 tests/difftest/sse_data.py
+done
+
+# A model that accepts more than the code: a mismatch, except with --superset. A model that
+# accepts less, or writes another text, stays a mismatch.
+expect_run 1 "see --superset" $t $t.extract 0 -- python3 tests/difftest/word_regex.py
+expect_run 0 "accepted only by the model" --superset $t $t.extract 0 -- python3 tests/difftest/word_regex.py
+expect_run 1 "MISMATCH" --superset $spec 1 -- python3 tests/difftest/digits_isdigit.py
+expect_run 1 "MISMATCH" --superset $spec 0 -- python3 tests/difftest/quote_doubling_first_only.py
+
+# Whole sites: the constant text and the order of the holes are compared too.
+expect_run 0 ", 0 mismatches" --site --superset $t $t.extract -- python3 tests/difftest/site_extract.py
+expect_run 1 "see --superset" --site $t $t.extract -- python3 tests/difftest/site_extract.py
+expect_run 1 "MISMATCH" --site --superset $t $t.extractPart -- python3 tests/difftest/site_extract.py
+expect_run 0 ", 0 mismatches" --site $t $t.searchLink -- python3 tests/difftest/site_search_link.py
+expect_run 1 "MISMATCH" --site $t $t.searchLink -- python3 tests/difftest/site_search_link.py swapped
+expect_run 1 "no text was compared" --site $t $t.nothing -- \
+  python3 -uc 'import sys; [print("{\"reject\": true}") for _ in iter(sys.stdin.readline, "")]'
+expect_run 2 "does not support join" --site $t $t.lines -- python3 tests/difftest/site_extract.py
+expect_run 2 "usage" --site $t $t.extract 0 -- python3 tests/difftest/site_extract.py
+expect_run 2 "cannot be combined" --consumer --superset Nonject.Examples.AdHoc \
+  Nonject.Examples.AdHoc.vlsReader -- python3 tests/difftest/vls_reader.py
+
 [ "$fail" -eq 0 ] && echo "difftest: all tests passed"
 exit "$fail"

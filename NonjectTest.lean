@@ -21,3 +21,4 @@ import NonjectTest.Reference.Verdicts
 import NonjectTest.Fmt.UEscape
 import NonjectTest.Fmt.Url
 import NonjectTest.Fmt.Refute
+import NonjectTest.DiffTest

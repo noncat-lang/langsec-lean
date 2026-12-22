@@ -410,12 +410,19 @@ pop it); a generator follows if their number grows.
 
 There is no front end per programming language. An **agent** reads the source
 and writes the model: the consumer as building blocks, the template, the
-guards. Three kinds of differential tests check the translation, all by
+guards. Four kinds of differential tests check the translation, all by
 sending generated inputs as JSON lines to a small **adapter** in the target
 language:
 
 * **encoders and validators** (`lake exe difftest`): the real function and its
-  model must give the same output, or accept the same values;
+  model must give the same output, or accept the same values. With `--superset` the model
+  may accept more: (R) holds for every value the guard accepts, so also for those of the
+  code. Then a counterexample counts only if the code accepts its value;
+* **whole sites** (`lake exe difftest --site`): the text the program builds and the text of
+  the site for the same values must be equal. Only this test sees the constant text and
+  the order of the holes. It does not support `join` and `terminated` yet, and it gives
+  every hole a value of its own, so a program that writes one value into several holes
+  cannot be compared;
 * **consumers** (lexer difftest): the real consumer (`split`, `csv.reader`, a
   `wc -l` process) and the model must give the same fields for texts built from
   the template with attack values;
@@ -424,7 +431,10 @@ language:
   Python, Java, Node.js, PHP and coreutils for the string operations (§4.2).
 
 Test inputs are biased towards the characters that are special somewhere
-(quotes, backslashes, separators, newlines, NUL, non-ASCII).
+(quotes, backslashes, separators, newlines, NUL, non-ASCII). For a hole they always
+include `\r\n` and pairs of the characters its guard treats specially, so that a
+replacement that depends on the neighbouring character shows up: a guard writes character
+by character and cannot describe it.
 
 ## 10. Trusted base (not proved)
 
@@ -461,7 +471,7 @@ Test inputs are biased towards the characters that are special somewhere
 ## 11. Tools and process
 
 * `lake exe check` (with `--kernel`, also checked by the kernel), `lake exe
-  difftest` (encoders, validators, consumers),
+  difftest` (encoders, validators, whole sites, consumers),
   `lake exe axiom-audit`, the case generators for the CI comparisons.
 * The agent skill `.claude/skills/verify-injection/` gives agents the loop:
   find the sites and their consumers → write the model → `lake exe check` →

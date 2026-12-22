@@ -186,7 +186,7 @@ should do:
 | The code | Guard |
 |---|---|
 | a character-replacement escaper | `.table t`, with `t` listing every replacement |
-| a check (`isdigit`, `re.fullmatch`, length, `startswith`) | `.regex r`, the exact set of accepted values as a regular expression (`Nonject.Core.Regex`) |
+| a check (`isdigit`, `re.fullmatch`, length, `startswith`) | `.regex r`, the exact set of accepted values as a regular expression (`Nonject.Core.Regex`); if it cannot be written exactly (Unicode `\w`), a set that contains it (see `--superset`) |
 | an escaper that chooses the spelling by the value (CSV minimal quoting, `shlex.quote`) | `.branches [...]`: each branch `{ cond, pre, codec, post }` |
 | nothing | `.raw` |
 
@@ -373,6 +373,31 @@ if the code rejects by throwing), flushing after each line. Then:
 lake exe difftest MyModel MyModel.findUser 0 -- python3 adapter.py escape_sql
 ```
 
+**A check you cannot write exactly.** If the code accepts values nobody can list (Python's
+`\w` matches over 100,000 characters), let the guard accept **more** than the code, in the
+simplest way (every character outside ASCII), never less, and never fitted to the test's
+inputs. The proof then covers the code. Run `difftest` with `--superset`: values only the
+model accepts are counted, not reported as mismatches. Say in the report that the guard
+is a superset. If the site has a counterexample, check that the **code** accepts its value;
+if it does not, the counterexample says nothing about the code, and the guard must be
+narrower. Without this reason, do not use `--superset`: such a mismatch then means that
+you misread the check.
+
+**The whole text.** The tests above do not see the constant text: a template with a missing
+or wrong part passes them. For every site without `join` and `terminated`, also write an
+adapter that calls the real function that builds the text. It reads
+`{"inputs": ["...", ...]}`, one value per hole from left to right (a nested site counts
+with its own holes), and answers `{"text": "..."}`, or `{"reject": true}` if the code
+rejects a value:
+
+```sh
+lake exe difftest --site MyModel MyModel.findUser -- python3 adapter.py find_user
+```
+
+Every hole gets a value of its own. If the program writes one value into several holes, or
+the site has a `join`, this test does not apply: compare the constant text by hand and say
+so in the report.
+
 **Consumers you wrote as a `Desc`.** The adapter calls the real reader and
 answers `{"text": "..."}` with `{"tokens": [["<kind>", "<content>"], ...]}` or
 `{"reject": true}`:
@@ -381,7 +406,7 @@ answers `{"text": "..."}` with `{"tokens": [["<kind>", "<content>"], ...]}` or
 lake exe difftest --consumer MyModel MyModel.myReader -- python3 reader_adapter.py
 ```
 
-`tests/difftest/` has adapters of both kinds (`vls_reader.py`,
+`tests/difftest/` has adapters of every kind (`site_extract.py`, `vls_reader.py`,
 `py_csv_reader.py`). The library's own blocks are already tested in CI.
 
 A mismatch means your model is wrong about the code. Fix the **model** so that it

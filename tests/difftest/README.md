@@ -3,7 +3,9 @@
 Small Python adapters, used by `scripts/test-difftest.sh`. An encoder or validator
 adapter reads `{"input": ...}` lines and answers with the real function's result; a
 consumer adapter (`--consumer`) reads `{"text": ...}` lines and answers with the
-tokens the real parser finds.
+tokens the real parser finds; a whole-site adapter (`--site`) reads `{"inputs": [...]}`
+lines and answers with the text the program builds. Sites made for these tests are in
+`NonjectTest/DiffTest.lean`.
 
 | Adapter | Function | Matches the model? |
 |---|---|---|
@@ -20,3 +22,7 @@ tokens the real parser finds.
 | `vls_reader.py` | a strict reader of vls documents (consumer) | yes |
 | `vls_reader_no_hex.py` | the same, but leaves `\xHH` undecoded (consumer) | no |
 | `py_csv_reader.py` | Python's `csv.reader` (consumer) | yes |
+| `sse_data.py` | one line break for `\r\n`, as in Spring's `SseUtils` | no: the table writes one per character |
+| `word_regex.py` | `re.fullmatch(r"[\w\-_()]+", s)` | the model accepts more: only with `--superset` |
+| `site_extract.py` | a MySQL query with a checked name and a string (whole site) | yes, with `--superset`; not the model with a part of the query |
+| `site_search_link.py` | a link with a nested URL (whole site) | yes; not with `swapped`, which writes the values in the other order |

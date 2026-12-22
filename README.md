@@ -34,7 +34,7 @@ Status (design version 2, see `docs/design.md` §14):
   `explode`, `preg_split` (character classes) and `fgetcsv`, with the encoders of the
   same runtimes and libraries. A block is a pushdown automaton:
   nested comments and JSON nest to any depth;
-- `lake exe check`, `lake exe difftest` (encoders, validators and consumers),
+- `lake exe check`, `lake exe difftest` (encoders, validators, whole sites and consumers),
   `lake exe axiom-audit`, and the case generators for the CI comparisons;
 - the agent skill `.claude/skills/verify-injection/`, demos in Python, Java,
   TypeScript and PHP (`examples/`), and integration tests from other Lake projects
@@ -166,11 +166,30 @@ lake exe difftest MyModel MyModel.mySite 0 -- python3 adapter.py
 The adapter is a small program in the target language that calls the real
 function. It reads `{"input": "..."}` lines on stdin and answers each with
 `{"output": "..."}` (an encoder) or `{"accept": true|false}` (a validator) on
-stdout. A consumer written as a `Desc` is compared with the real reader the same
+stdout. Besides random inputs it always tries pairs of the characters the guard treats
+specially, and `\r\n`: a table cannot describe code that looks at two characters.
+
+A guard may accept more than the code, for example every character outside ASCII for
+Python's `\w`: the theorem holds for every value the guard accepts. With `--superset`
+such values are counted but are not a mismatch; a value the code accepts and the model
+rejects still is.
+
+A guard's test says nothing about the constant text. `--site` compares the whole text,
+with an adapter that calls the function that builds it:
+
+```sh
+lake exe difftest --site MyModel MyModel.mySite -- python3 adapter.py find_user
+```
+
+It reads `{"inputs": ["...", ...]}`, one value per hole (a nested site counts with its own
+holes), and answers `{"text": "..."}` or `{"reject": true}`. Sites with `join` or
+`terminated` are not supported yet.
+
+A consumer written as a `Desc` is compared with the real reader the same
 way (`lake exe difftest --consumer Module Decl -- command`, answers
 `{"tokens": [[kind, content], ...]}`). See `tests/difftest/` for adapters, and
 `Nonject/Check/DiffTest.lean` for the options (`--count`, `--seed`,
-`--max-mismatches`).
+`--max-mismatches`, `--superset`).
 
 ## Testing the building blocks against the real systems
 
