@@ -134,6 +134,37 @@ $jsonFlags = [
         JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE,
 ];
 
+$splits = 0;
+
+/**
+ * The text without the '' that PHP writes since 8.3.38 between a character outside ASCII and
+ * a digit or a backslash. The guards leave it out (Sh.run_quotes); here a real shell must read
+ * both texts as the same words.
+ */
+function joinQuotes(string $text): string
+{
+    global $splits;
+    $joined = preg_replace('/(?<=[\x80-\xff])\'\'(?=[0-9\\\\])/', '', $text);
+    if ($joined !== $text) {
+        $splits++;
+        if (words($text) !== words($joined)) {
+            throw new Exception("sh reads $text and $joined differently");
+        }
+    }
+    return $joined;
+}
+
+/** The words sh makes of an escaped text. */
+function words(string $text): string
+{
+    $sh = proc_open(['sh', '-c', "printf '%s\\0' $text"], [1 => ['pipe', 'w']], $pipes);
+    $out = stream_get_contents($pipes[1]);
+    if (proc_close($sh) !== 0) {
+        throw new Exception("sh rejects $text");
+    }
+    return $out;
+}
+
 $encoders = [
     'htmlspecialchars' => fn(string $v) => htmlspecialchars($v),
     'htmlspecialchars.compat' => fn(string $v) => htmlspecialchars($v, ENT_COMPAT),
@@ -143,8 +174,8 @@ $encoders = [
     'addslashes' => fn(string $v) => addslashes($v),
     'pdo.sqlite' => fn(string $v) => $sqlite->quote($v),
     'SQLite3::escapeString' => fn(string $v) => SQLite3::escapeString($v),
-    'escapeshellarg' => fn(string $v) => escapeshellarg($v),
-    'escapeshellcmd' => fn(string $v) => escapeshellcmd($v),
+    'escapeshellarg' => fn(string $v) => joinQuotes(escapeshellarg($v)),
+    'escapeshellcmd' => fn(string $v) => joinQuotes(escapeshellcmd($v)),
     'rawurlencode' => fn(string $v) => rawurlencode($v),
     'urlencode' => function (string $v): string {
         $e = urlencode($v);
@@ -266,4 +297,5 @@ if ($failures) {
     echo "$failures mismatches\n";
     exit(1);
 }
+echo "escapeshellarg, escapeshellcmd: '' left out in $splits cases\n";
 echo "php: all cases agree\n";

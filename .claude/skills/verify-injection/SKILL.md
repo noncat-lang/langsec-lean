@@ -245,7 +245,7 @@ and at the oldest PHP version the project supports (`composer.json`):
 | `SQLite3::escapeString`, `pg_escape_string` | `sqliteEscapeString` |
 | `(int) $x`, `intval($x)`, `sprintf('%d', $x)` | `int` (may be negative) |
 | `ctype_digit($s)` | `ctypeDigit` |
-| `escapeshellarg($s)` | `escapeshellarg` |
+| `escapeshellarg($s)` | `escapeshellarg`; since PHP 8.3.38 the adapter needs the `preg_replace` from its doc comment (an extra `''` that means nothing to `sh`) |
 | `escapeshellcmd($s)` | `escapeshellcmdUnquoted`; it never keeps a value in one argument, so it is a finding |
 | `json_encode($s)` for a string | `jsonEncode`, with the flags: `jsonEncode { unescapedUnicode := true, hexTag := true }` |
 | `json_encode($n)` for an integer | `jsonEncodeInt` |

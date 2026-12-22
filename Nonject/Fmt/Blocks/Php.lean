@@ -97,15 +97,26 @@ def ctypeDigit : Guard := Sql.digits
 
 /-! ## Shell -/
 
-/-- `escapeshellarg($s)` (Unix); it throws for a value with a NUL. In the locale `C`
-(after `setlocale(LC_CTYPE, 'C')`) it also drops all bytes outside ASCII. -/
+/-- `escapeshellarg($s)` (Unix); it throws for a value with a NUL.
+
+Since PHP 8.3.38 (December 2026, CVE-2026-128988) it writes one thing more, which this
+guard leaves out: `''` between a character outside ASCII and a digit, if a quote or the end
+of the value follows the digit (`'é''5'` for `é5`). In the shell this means nothing
+(`Sh.run_quotes`). An adapter takes it out again with
+`preg_replace('/(?<=[\x80-\xff])\'\'(?=[0-9])/', '', escapeshellarg($s))`; without it this
+guard and `difftest` disagree on such values.
+
+In the locale `C` (after `setlocale(LC_CTYPE, 'C')`) it also drops all bytes outside
+ASCII. -/
 def escapeshellarg : Guard :=
   .branches [{ cond := noNul, pre := ['\''], codec := .table Nonject.Shell.sqEscape, post := ['\''] }]
 
 /-- `escapeshellcmd($s)` for a value without quotes: a backslash before each special
 character. It is meant for a whole command line and never keeps a value in one argument
-(a blank stays). Quotes are left out here: PHP leaves them alone in pairs. This guard is
-there to show the finding. -/
+(a blank stays). Since PHP 8.3.38 it also writes `''` between a character outside ASCII and
+a digit or a special character; as for `escapeshellarg`, this guard leaves that out. Values
+with quotes are left out: PHP leaves quotes alone in pairs. This guard is there to show the
+finding. -/
 def escapeshellcmdUnquoted : Guard :=
   .branches [
     { cond := .star (.cls (.noneOf ['"', '\'', '\x00'])),

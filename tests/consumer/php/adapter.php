@@ -13,8 +13,11 @@ while (($line = fgets(STDIN)) !== false) {
     $value = $request['input'] ?? $request['text'] ?? '';
     try {
         $answer = match ($function) {
-            'htmlspecialchars', 'escape_legacy', 'escapeshellarg', 'addslashes', 'badge', 'open_command'
+            'htmlspecialchars', 'escape_legacy', 'addslashes', 'badge', 'open_command'
                 => ['output' => $function($value)],
+            // Without the '' that PHP writes since 8.3.38 before some digits (Blocks.Php.escapeshellarg).
+            'escapeshellarg'
+                => ['output' => preg_replace('/(?<=[\x80-\xff])\'\'(?=[0-9])/', '', escapeshellarg($value))],
             'csv_field' => ['output' => substr(export_orders([[$value, '#']]), 0, -strlen(";#\n"))],
             // A conversion: the hole's value is its result, so what it leaves alone is accepted.
             'int' => ['accept' => (string) (int) $value === $value],

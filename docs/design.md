@@ -666,6 +666,11 @@ undoes it before it reads the script.
   character `\`: `["a\", "b"]` is written as `"a\",b` and read as one field. A test pins
   this; the fix is `escape: ''`. `htmlentities` with `ENT_HTML5` replaces pairs of
   characters, which a table cannot say.
+* **PHP's `''` in shell arguments**: since 8.3.38 (CVE-2026-128988) `escapeshellarg` and
+  `escapeshellcmd` write `''` between a character outside ASCII and some of the characters
+  that may follow (`'é''5'`). A guard writes character by character and cannot say this, so
+  the PHP guards leave it out. In the `sh -c` block it changes nothing: `Sh.run_quotes`. The
+  comparison with PHP takes it out and asks a real shell that both texts mean the same.
 * **PHP and locales**: `escapeshellarg` in the locale `C` drops bytes outside ASCII; the
   guard describes a UTF-8 locale. `fgetcsv` is modelled for ASCII white space.
 * **The catalogue is small**: coreutils lines and NUL records, Python `split`,
