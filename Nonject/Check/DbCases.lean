@@ -1,0 +1,172 @@
+import Lean
+import Nonject
+
+/-!
+# `lake exe db-cases`
+
+```
+lake exe db-cases [--count N] [--seed S]
+```
+
+Writes test cases for comparing the lexer model with real databases, one JSON
+object per line. `scripts/test-databases.py` runs each query on PostgreSQL or
+MySQL and checks that the database agrees with the model.
+
+The proofs are about the block (`Nonject/Fmt/Blocks/Sql.lean`), so a wrong model would make them worthless for
+the real database. This test checks the parts of the model the proofs rely on:
+
+* **string literals**: `SELECT <q><body><q> AS x`. If the model lexes the query to
+  `SELECT`, one string token with content `v`, `AS`, `x`, the database must return
+  one column holding exactly `v`. The bodies are random text, tricky escape
+  sequences, and values written by the encoders the package proves safe;
+* **numbers**: `SELECT <text> AS x`. If the model lexes it to one number token, the
+  database must return one column holding that number;
+* **comments**: `SELECT 1 AS x<suffix>`. If the model sees only comments in the
+  suffix, the database must return one column holding 1.
+
+Each case is one line:
+
+```
+{"dialect": "postgres", "family": "string", "query": "...", "expect": {"string": "..."}}
+{"dialect": "mysql", "family": "number", "query": "...", "expect": {"number": "1.5"}}
+{"dialect": "mysql", "family": "comment", "query": "...", "expect": "reject"}
+```
+
+`"reject"` means the model rejects the query or lexes it to other tokens. The
+model is allowed to be stricter than the database (it fails closed), so these
+cases are only counted, not compared.
+-/
+
+namespace Nonject.Check.DbCases
+
+open Lean Nonject Nonject.DiffTest Nonject.Encoder Nonject.Fmt.Desc
+open Nonject.Fmt.Blocks.Sql (Dialect lexer)
+
+def dialectName : Dialect → String
+  | .postgres => "postgres"
+  | .mysql => "mysql"
+
+def stringQuotes : Dialect → List Char
+  | .postgres => ['\'']
+  | .mysql => ['\'', '"']
+
+def validChar (d : Dialect) (c : Char) : Bool := (lexer d).valid c
+
+/-- The case for `query`, given what the tokens must be for a positive expectation. -/
+def mkCase (d : Dialect) (family : String) (query : List Char)
+    (expect : List Tok → Option Json) : Json :=
+  let e : Json :=
+    match Core.Lexer.lexList (lexer d).lexer query with
+    | .ok toks => (expect toks).getD (Json.str "reject")
+    | .error _ => Json.str "reject"
+  Json.mkObj [("dialect", dialectName d), ("family", family),
+    ("query", Json.str (String.ofList query)), ("expect", e)]
+
+def kw (s : String) : Tok := ⟨"word", s.toList⟩
+
+/-- `SELECT <q><body><q> AS x`. -/
+def stringCase (d : Dialect) (q : Char) (body : List Char) : Json :=
+  mkCase d "string" ("SELECT ".toList ++ [q] ++ body ++ [q] ++ " AS x".toList) fun
+    | [t₁, ⟨"str", v⟩, t₂, t₃] =>
+      if t₁ = kw "SELECT" ∧ t₂ = kw "AS" ∧ t₃ = kw "x" then
+        some (Json.mkObj [("string", String.ofList v)])
+      else none
+    | _ => none
+
+/-- `SELECT <text> AS x`. -/
+def numberCase (d : Dialect) (text : List Char) : Json :=
+  mkCase d "number" ("SELECT ".toList ++ text ++ " AS x".toList) fun
+    | [t₁, ⟨"num", n⟩, t₂, t₃] =>
+      if t₁ = kw "SELECT" ∧ t₂ = kw "AS" ∧ t₃ = kw "x" then
+        some (Json.mkObj [("number", String.ofList n)])
+      else none
+    | _ => none
+
+/-- `SELECT 1 AS x<suffix>`. -/
+def commentCase (d : Dialect) (suffix : List Char) : Json :=
+  mkCase d "comment" ("SELECT 1 AS x".toList ++ suffix) fun toks =>
+    if toks.filter (·.kind != "comment") = [kw "SELECT", ⟨"num", "1".toList⟩, kw "AS", kw "x"] then
+      some (Json.mkObj [("number", "1")])
+    else none
+
+/-- Bodies of string literals that exercise quotes and escapes. -/
+def trickyBodies : List String :=
+  ["", "''", "a''b", "''''", "\\", "\\\\", "\\'", "\\''", "\\\\'", "\"", "\"\"", "a\"\"b",
+   "\\0", "\\b", "\\n", "\\r", "\\t", "\\Z", "\\%", "\\_", "\\x", "\\\"", "\\a", "\\\\%",
+   "%_", "x' OR 1=1 -- ", "é日😀", "\\é", "\\😀", "\u2028", "-- x", "/* x */", "#x", "$$",
+   "$a$", "\n", "\r\n", "\t"]
+
+/-- Texts for number cases. -/
+def numberTexts : List String :=
+  ["0", "1", "007", "42", "1.5", "1.", ".5", "1e5", "1E5", "1e+5", "1e-5", "1.5e3", ".5e1",
+   "1.e2", "1e", "1e+", "1ee5", "1..5", "1.2.3", "0x1F", "0b101", "0o17", "1_000", "1_",
+   "x'1F'", "b'101'", "1abc", "1e5x", "١٢٣", "1 ", " 1", "99999999999999999999",
+   "1d", "1f", "-1", "+1"]
+
+/-- Suffixes for comment cases. -/
+def commentPrefixes : List String :=
+  [" --", " -- ", "--", "-- ", "#", " #", "/*", " /*", "/**/", "/* */", "/*/", "/* /* */ */",
+   "/* /* */", "/*! 2 */", "/*+ x */", "-- \n", "--\t", "--\n", "\n", " ", "-", "-/**/-"] ++
+  -- Nesting deeper than a fixed bound would allow: balanced, and one `*/` short.
+  [12, 40].flatMap fun k =>
+    let o := String.join (List.replicate k "/*")
+    [o ++ " x " ++ String.join (List.replicate k "*/"),
+     o ++ " x " ++ String.join (List.replicate (k - 1) "*/")]
+
+/-- The encoders the package proves safe, with dialect and quote. -/
+def safeEncoders : List (Dialect × Char × Table) :=
+  [(.postgres, '\'', quoteDoubling), (.mysql, '\'', backslashEscape),
+   (.mysql, '\'', mysqlRealEscapeString), (.mysql, '"', mysqlRealEscapeString)]
+
+def cases (seed : UInt64) (count : Nat) : List Json := Id.run do
+  let random := inputs seed count
+  let mut out : Array Json := #[]
+  for d in [Dialect.postgres, .mysql] do
+    for q in stringQuotes d do
+      for b in trickyBodies.map String.toList ++ random do
+        out := out.push (stringCase d q b)
+    for t in numberTexts.map String.toList ++ random do
+      out := out.push (numberCase d t)
+    for p in commentPrefixes do
+      out := out.push (commentCase d p.toList)
+    let mut r : Rng := ⟨seed + 1⟩
+    for v in random do
+      let (p, r') := r.pick commentPrefixes
+      r := r'
+      out := out.push (commentCase d (p.toList ++ v))
+  for (d, q, t) in safeEncoders do
+    for v in seedInputs ++ random do
+      if v.all (validChar d) then
+        out := out.push (stringCase d q (t.encode v))
+  return out.toList
+
+structure Options where
+  count : Nat := 2000
+  seed : UInt64 := 1
+
+def parseArgs : List String → Options → Except String Options
+  | [], o => .ok o
+  | "--count" :: n :: rest, o =>
+    match n.toNat? with
+    | some k => parseArgs rest { o with count := k }
+    | none => .error s!"--count: not a number: {n}"
+  | "--seed" :: n :: rest, o =>
+    match n.toNat? with
+    | some k => parseArgs rest { o with seed := k.toUInt64 }
+    | none => .error s!"--seed: not a number: {n}"
+  | a :: _, _ => .error s!"unknown argument: {a}"
+
+def run (args : List String) : IO UInt32 := do
+  match parseArgs args {} with
+  | .error e =>
+    IO.eprintln s!"db-cases: {e}\nusage: lake exe db-cases [--count N] [--seed S]"
+    return 2
+  | .ok o =>
+    let stdout ← IO.getStdout
+    for c in cases o.seed o.count do
+      stdout.putStrLn c.compress
+    return 0
+
+end Nonject.Check.DbCases
+
+def main (args : List String) : IO UInt32 := Nonject.Check.DbCases.run args

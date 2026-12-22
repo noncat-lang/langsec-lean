@@ -1,4 +1,4 @@
-# LangSec: design
+# nonject: design
 
 Status: version 2. Version 1 covered SQL, shell commands and HTML with one
 hand-written lexer model each. Version 2 extends the approach to **any output
@@ -9,7 +9,7 @@ status and the known limits.
 
 ## 1. Goal
 
-`LangSec` is a Lean 4 package for proving that software is free of injection
+`nonject` is a Lean 4 package for proving that software is free of injection
 vulnerabilities. Lean is used **only as the proof language**. The software
 being checked can be written in any language (Java, TypeScript, Python, ...).
 
@@ -67,7 +67,7 @@ It is not needed either: every deterministic parser builds its AST as a
 **function of the parse tree**. If the parse trees are equal for all values, the
 ASTs are equal too, for *every* AST the real system builds from them. Equality
 of the ASTs is the goal; equality of the parse trees is the sufficient condition
-that LangSec proves.
+that nonject proves.
 
 ### 2.3 Sugar
 
@@ -115,10 +115,10 @@ the consumer does with the content of a data leaf:
 ### 2.6 Compared with the literature
 
 * Su and Wassermann (POPL 2006) define injection on the parse tree: the input
-  must form one complete subtree. LangSec's statement is of this kind, with the
+  must form one complete subtree. nonject's statement is of this kind, with the
   tree of the consumer and without needing its full grammar (§2.2).
 * Ray and Ligatti (2012) define it lexically: input may end up in value tokens
-  only. LangSec is stricter: the whole tree is fixed and each value stays in
+  only. nonject is stricter: the whole tree is fixed and each value stays in
   *its one* leaf.
 * Hermerschmidt, Kugelmann and Rumpe (SPW 2015) require `parse(unparse(x)) = x`
   for every AST `x`. (R) is this round trip for the AST the template and its
@@ -195,7 +195,7 @@ Schröder and Cito infer the input language of Python ad hoc parsers statically
 (Panini, OOPSLA 2025; ICSE-NIER 2022). Their axioms for string operations are
 the same kind of catalogue as §4.2. Panini infers only the *set of accepted
 inputs*, not which substring becomes which field, only regular languages, and
-only for Python. LangSec therefore lets the agent translate and tests the
+only for Python. nonject therefore lets the agent translate and tests the
 translation; static inference of the structure is future work.
 
 ## 5. Templates
@@ -419,7 +419,7 @@ Test inputs are biased towards the characters that are special somewhere
   not in the kernel. This one can be removed per site: the kernel evaluates
   `s.verdict.isProved = true` (`decide +kernel`), and `SiteSpec.sound_of_isProved`
   turns that into the statement (R), `s.Sound`, with Lean's standard axioms only
-  (`LangSec.Examples.Kernel`: one site per building block, from under a second to
+  (`Nonject.Examples.Kernel`: one site per building block, from under a second to
   about ten seconds). `lake exe check --kernel` does it for every proved site of a
   module without a theorem in the source: it states `s.Sound` with the proof
   `decide +kernel` writes and hands it to the kernel (`Check.kernelCheck`). For a
@@ -455,15 +455,15 @@ Test inputs are biased towards the characters that are special somewhere
 
 ## 12. The version 1 models
 
-The hand-written models of SQL, the shell and HTML (formerly `LangSec/Sql/`,
-`LangSec/Shell/`, `LangSec/Html/`) are kept as **reference oracles** for the
-tests, in `LangSecTest/Reference/`, with their namespaces unchanged. The
+The hand-written models of SQL, the shell and HTML (formerly `Nonject/Sql/`,
+`Nonject/Shell/`, `Nonject/Html/`) are kept as **reference oracles** for the
+tests, in `NonjectTest/Reference/`, with their namespaces unchanged. The
 building blocks built on format descriptions must give the same result:
 `lake exe reference-compare` runs both on the probe texts of each block, all
 short strings over its special characters and random texts, and CI fails on
-any difference that is not documented in `LangSecTest/Reference/*Block.lean`.
+any difference that is not documented in `NonjectTest/Reference/*Block.lean`.
 Users get only building blocks; there is no second way to write a language for
-them. `LangSecTest/Reference/Verdicts.lean` compares the verdicts of the
+them. `NonjectTest/Reference/Verdicts.lean` compares the verdicts of the
 example sites under both.
 
 ## 13. Open threads
@@ -492,8 +492,8 @@ All five phases are implemented, in this order: (1) core, (2) building blocks,
 (3) nesting and opaque tokens, (4) migration of SQL, shell and HTML, (5) skill,
 README and the acceptance examples.
 
-The acceptance examples are in `LangSec/Examples/AdHoc.lean`
-(`lake exe check LangSec.Examples.AdHoc`):
+The acceptance examples are in `Nonject/Examples/AdHoc.lean`
+(`lake exe check Nonject.Examples.AdHoc`):
 
 | Site | Verdict |
 |---|---|
@@ -531,7 +531,7 @@ The JSON block (`Blocks.Json.document`, with the guards `pyDumps`, `pyDumpsAscii
 `JSON.parse`, on generated texts, the probe texts of every transition and
 documents nested up to 200 deep. Of the texts the block rejects, `json.loads`
 accepts only the documented fail-closed cases: `NaN`, `±Infinity` and `\u`
-escapes of lone surrogates (a pair is read as its character). Examples: `LangSec/Examples/JsonSpecs.lean`.
+escapes of lone surrogates (a pair is read as its character). Examples: `Nonject/Examples/JsonSpecs.lean`.
 
 The URL block (`Blocks.Url.ref`, with the guards `encodeURIComponent`, `encodeURI`,
 `pyQuote`, `pyQuoteNoSafe`, `pyQuotePlus` and `javaUrlEncode`) reads a URL reference
@@ -546,9 +546,9 @@ constant text that fixes the scheme a plain value is allowed as before (the HTML
 is proved, the URL is not looked at). A nested site must be all of its token's
 content (any format). The block is compared in CI with Python's `urllib.parse`
 (all tokens) and Node's WHATWG `URL` (scheme and host), the encoders with Node,
-Python and Java. Examples: `LangSec/Examples/UrlSpecs.lean`.
+Python and Java. Examples: `Nonject/Examples/UrlSpecs.lean`.
 
-Verdicts can be checked by the kernel (§10): `LangSec/Examples/Kernel.lean` has a
+Verdicts can be checked by the kernel (§10): `Nonject/Examples/Kernel.lean` has a
 kernel-checked theorem `s.Sound` for a proved site of every building block (SQL
 for PostgreSQL and MySQL, `sh -c`, HTML, JSON, URL, a URL nested in HTML) and for
 two ad hoc formats, and
@@ -561,7 +561,7 @@ site 4 s and 1.8 GB, a URL in HTML 11 s and 3.7 GB, while JSON, HTML and the who
 `href` did not finish within 9 GB. `lake exe check --kernel` checks every proved site
 and every counterexample of the given modules in the kernel (all 30 proved sites and
 28 counterexamples of the examples and demos are confirmed; in CI: the ad hoc
-examples, the URL examples and the project that requires LangSec by git URL).
+examples, the URL examples and the project that requires nonject by git URL).
 
 Verdicts that changed with the migration are all sharper, each with a
 counterexample that the real system confirms:
@@ -615,8 +615,8 @@ counterexample that the real system confirms:
 
 * Lean pinned via `lean-toolchain`. No dependencies beyond Lean: no Mathlib, no
   Batteries, no `Plausible`. Random inputs come from a small generator of our
-  own (`LangSec/DiffTest.lean`).
-* Namespace `LangSec`; the generic core in `LangSec.Core`.
+  own (`Nonject/DiffTest.lean`).
+* Namespace `Nonject`; the generic core in `Nonject.Core`.
 * All code, comments and documents are in English.
 
 ## 16. Related work

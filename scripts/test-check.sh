@@ -4,19 +4,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-out=$(lake exe check --json LangSec.Examples.Specs || true)
+out=$(lake exe check --json Nonject.Examples.Specs || true)
 python3 - "$out" <<'PY'
 import json, sys
 reports = {r["decl"]: r for r in json.loads(sys.argv[1])}
 expected = {
-    "LangSec.Examples.userLookupPostgres": "proved",
-    "LangSec.Examples.userLookupMysqlEscaped": "proved",
-    "LangSec.Examples.userLookupMysql": "counterexample",
-    "LangSec.Examples.orderByIdRaw": "counterexample",
-    "LangSec.Examples.nameSearchRaw": "counterexample",
-    "LangSec.Examples.likeSearch": "proved",
+    "Nonject.Examples.userLookupPostgres": "proved",
+    "Nonject.Examples.userLookupMysqlEscaped": "proved",
+    "Nonject.Examples.userLookupMysql": "counterexample",
+    "Nonject.Examples.orderByIdRaw": "counterexample",
+    "Nonject.Examples.nameSearchRaw": "counterexample",
+    "Nonject.Examples.likeSearch": "proved",
     # The value after ORDER BY is an identifier; quote doubling leaves 1 OR 1=1 alone.
-    "LangSec.Examples.sortByColumn": "counterexample",
+    "Nonject.Examples.sortByColumn": "counterexample",
 }
 ok = True
 for decl, status in expected.items():
@@ -48,18 +48,18 @@ if got != expected:
 PY
 }
 
-check_module LangSec.Examples.ShellSpecs '{"convertShlex": "proved", "grepSingleQuoted": "proved",
+check_module Nonject.Examples.ShellSpecs '{"convertShlex": "proved", "grepSingleQuoted": "proved",
   "echoDoubleQuoted": "proved", "pingRaw": "counterexample", "rmTableUnquoted": "counterexample",
   "dqWithoutDollar": "counterexample", "commandFromValue": "counterexample"}'
-check_module LangSec.Examples.HtmlSpecs '{"greeting": "proved", "profileLink": "proved",
+check_module Nonject.Examples.HtmlSpecs '{"greeting": "proved", "profileLink": "proved",
   "imgAltNoQuote": "counterexample", "commentRaw": "counterexample", "linkFullUrl": "not-proved",
   "onclickHandler": "not-proved", "scriptString": "not-proved"}'
-check_module LangSec.Examples.JsonSpecs '{"profileRaw": "counterexample",
+check_module Nonject.Examples.JsonSpecs '{"profileRaw": "counterexample",
   "profileQuoteOnly": "counterexample", "profileEscaped": "proved", "profileDumps": "proved",
   "profileDumpsAscii": "proved",
   "tagsStringify": "proved", "orderRaw": "counterexample", "orderDigits": "counterexample",
   "orderInteger": "proved", "nestedWrongDepth": "not-proved"}'
-check_module LangSec.Examples.UrlSpecs '{"searchLink": "proved",
+check_module Nonject.Examples.UrlSpecs '{"searchLink": "proved",
   "userLinkHtmlOnly": "counterexample", "fileLinkQuote": "counterexample",
   "userLinkComponent": "counterexample", "userLinkId": "proved", "imageLink": "proved",
   "nextParamEncodeUri": "counterexample", "homepageRaw": "counterexample",
@@ -90,7 +90,7 @@ PY
 
 # --kernel: proved sites and counterexamples are confirmed by the kernel, with a
 # theorem to keep.
-out=$(lake exe check --json --kernel LangSec.Examples.AdHoc || true)
+out=$(lake exe check --json --kernel Nonject.Examples.AdHoc || true)
 python3 - "$out" <<'PY'
 import json, sys
 reports = json.loads(sys.argv[1])
@@ -104,10 +104,10 @@ for r in reports:
         assert thm in r["theorem"], r
 PY
 # A counterexample of an inner site: the theorem is about the inner site.
-out=$(lake exe check --json --kernel LangSec.Examples.UrlSpecs || true)
+out=$(lake exe check --json --kernel Nonject.Examples.UrlSpecs || true)
 python3 - "$out" <<'PY'
 import json, sys
-r = {r["decl"]: r for r in json.loads(sys.argv[1])}["LangSec.Examples.userLinkComponent"]
+r = {r["decl"]: r for r in json.loads(sys.argv[1])}["Nonject.Examples.userLinkComponent"]
 assert r["status"] == "counterexample" and r["kernel"] == "checked" and r["path"] == [0], r
 assert "not_sound_at _ [0]" in r["theorem"] and '".."' in r["theorem"], r
 PY
@@ -137,7 +137,7 @@ PY
 
 # An unknown option is a usage error.
 set +e
-lake exe check --kernal LangSec.Examples.AdHoc >/dev/null 2>&1
+lake exe check --kernal Nonject.Examples.AdHoc >/dev/null 2>&1
 code=$?
 set -e
 if [ "$code" != 2 ]; then

@@ -1,9 +1,9 @@
-# A project that uses LangSec as a dependency, the way another repository would.
+# A project that uses nonject as a dependency, the way another repository would.
 # CI uses the path below; another repository would write instead:
 #
 #   [[require]]
-#   name = "langsec"
-#   git = "https://github.com/noncat-lang/langsec-lean"
+#   name = "nonject"
+#   git = "https://github.com/noncat-lang/nonject"
 #   rev = "main"
 
 name = "consumer"
@@ -11,7 +11,7 @@ version = "0.1.0"
 defaultTargets = ["Consumer"]
 
 [[require]]
-name = "langsec"
+name = "nonject"
 path = "../.."
 
 [[lean_lib]]

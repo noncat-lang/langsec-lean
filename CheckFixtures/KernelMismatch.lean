@@ -1,4 +1,4 @@
-import LangSec
+import Nonject
 
 /-!
 Specifications whose compiled code and whose definitions disagree (`implemented_by`).
@@ -7,7 +7,7 @@ counterexample; `lake exe check --kernel` must confirm neither. Built and checke
 `scripts/test-check.sh`.
 -/
 
-open LangSec LangSec.Fmt LangSec.Fmt.Blocks
+open Nonject Nonject.Fmt Nonject.Fmt.Blocks
 
 /-- `.raw` for the kernel, `ls -b` when compiled. -/
 @[implemented_by Coreutils.lsB]

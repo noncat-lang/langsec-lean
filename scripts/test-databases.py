@@ -3,7 +3,7 @@
 
 Reads the cases of `lake exe db-cases` (one JSON object per line) from stdin,
 runs each query on the database of its dialect and checks the result against
-the model's prediction. See LangSec/Check/DbCases.lean.
+the model's prediction. See Nonject/Check/DbCases.lean.
 
 Connection settings come from the environment:
 

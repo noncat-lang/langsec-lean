@@ -1,4 +1,4 @@
-import LangSec
+import Nonject
 
 /-!
 # Model of `examples/typescript/app.ts`
@@ -9,7 +9,7 @@ does, as confirmed by `lake exe difftest` with `examples/typescript/adapter.ts`.
 
 namespace Demo.TypeScript
 
-open LangSec LangSec.Fmt LangSec.Encoder
+open Nonject Nonject.Fmt Nonject.Encoder
 
 /-- `escapeSqlString`: `s.replaceAll("'", "''")`. -/
 def escapeSqlString : Table := .ofStrings [('\'', "''")]

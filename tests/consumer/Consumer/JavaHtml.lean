@@ -1,4 +1,4 @@
-import LangSec
+import Nonject
 
 /-!
 # Model of `tests/consumer/java/ProfilePage.java`
@@ -15,7 +15,7 @@ HTML built with `+` in Java, one site per method:
 
 namespace Consumer.JavaHtml
 
-open LangSec LangSec.Fmt LangSec.Encoder
+open Nonject Nonject.Fmt Nonject.Encoder
 
 /-- `ProfilePage.escapeHtml`: `&<>"'`, with `&#39;`. -/
 def escapeHtml : Table :=

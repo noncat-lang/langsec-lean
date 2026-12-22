@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Integration test: uses LangSec from a fresh Lake project that requires it by git
+# Integration test: uses nonject from a fresh Lake project that requires it by git
 # URL, the way another repository would, pinned to a commit that must be pushed.
 #
 #   scripts/test-git-consumer.sh [REV]
 #
 # REV defaults to the current commit. The URL defaults to the GitHub repository;
-# set LANGSEC_GIT_URL to use another one.
+# set NONJECT_GIT_URL to use another one.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 rev=${1:-$(git -C "$root" rev-parse HEAD)}
-url=${LANGSEC_GIT_URL:-https://github.com/noncat-lang/langsec-lean}
+url=${NONJECT_GIT_URL:-https://github.com/noncat-lang/nonject}
 
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
@@ -20,7 +20,7 @@ name = "gitconsumer"
 defaultTargets = ["GitConsumer"]
 
 [[require]]
-name = "langsec"
+name = "nonject"
 git = "$url"
 rev = "$rev"
 
@@ -29,7 +29,7 @@ name = "GitConsumer"
 TOML
 
 cd "$dir"
-echo "git consumer: langsec from $url at $rev"
+echo "git consumer: nonject from $url at $rev"
 lake update
 lake build --wfail GitConsumer
 out=$(lake exe check --json GitConsumer || true)

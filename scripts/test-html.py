@@ -3,7 +3,7 @@
 
 Reads the cases of `lake exe html-cases` from stdin, tokenizes each text with
 html5lib (an implementation of the WHATWG tokenizer) and checks that it gets
-exactly the tokens the model predicts. See LangSec/Check/HtmlCases.lean.
+exactly the tokens the model predicts. See Nonject/Check/HtmlCases.lean.
 
 html5lib's tree builder switches the tokenizer into the raw text states after
 `<script>`, `<style>` and the like; this script does the same, since it runs the

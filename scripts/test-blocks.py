@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares the building blocks of LangSec/Fmt/Blocks.lean with the real functions.
+"""Compares the building blocks of Nonject/Fmt/Blocks.lean with the real functions.
 
 Reads the cases of `lake exe block-cases` on stdin (one JSON object per line) and
 checks each against the real consumer or encoder:
