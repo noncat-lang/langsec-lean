@@ -117,7 +117,7 @@ def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report
       let notes := assumed ++ lossy ++ opaques ++ nested
       { base with
         status := "proved"
-        details := s!"tokens (one item per list): {toksText (A.expected (Fmt.guardSem F).read v)}" :: notes
+        details := s!"tokens (one item per list): {toksText (F.normalize (A.expected (Fmt.guardSem F).read v))}" :: notes
         fields := notes.map fun a => ("note", Json.str a) }
     | .counterexample cx =>
       { base with

@@ -250,8 +250,8 @@ attribute (`<a href="/s?q=` + html(urlenc(v)) + `">`).
   hole's guard (`nestGuard`) is a validator for `Tmpl.textRegex` of the inner
   template, an expression built from its constant text and an expression for each
   guard's output (`Guard.outRegex`: a validator writes what its condition matches,
-  an encoder with escapes only its replacements, the escape's characters and the
-  ASCII characters it leaves). `SiteSpec.nest_raw_accepted` proves that every text
+  an encoder its replacements, its escapes and the characters it leaves: `json_encode`
+  writes `"` only after a backslash). `SiteSpec.nest_raw_accepted` proves that every text
   the inner site writes passes that validator, which is the hypothesis of
   `nest_sound`. A counterexample is searched with texts the inner site writes
   (`SiteSpec.textWith`), so it is a real text, not one of the expression's.
@@ -488,6 +488,9 @@ example sites under both.
 * Static inference of the consumer's structure from code (§4.4).
 * A parser generator for context-free building blocks (§8).
 * Further runtimes for the catalogue (§4.2).
+* A part for a JSON value of unknown shape (`json_encode($array)`): today the
+  specification writes the shape out, with `.join` for lists. A hole that stands for any
+  JSON value would need a statement about a sequence of tokens in place of one.
 
 ## 14. Acceptance criteria, status and known limits
 
@@ -633,6 +636,16 @@ after what the function does, not after a PHP version: `htmlspecialchars($s)` is
 latest stable version (`scripts/test-php.sh`), on generated texts and values, and
 `tests/consumer` has a small PHP program. Examples: `Nonject/Examples/PhpSpecs.lean`.
 
+The JavaScript block (`Blocks.JavaScript.script`) reads the content of a `<script>` element
+or of an event handler, as a nested site in HTML; there a plain value is *not proved*. It
+covers what inline scripts need (names, operators, numbers, strings, comments) and is
+compared in CI with acorn, tokens and comments, as a script and as a module. The HTML block
+emits the content of a script as a token for it. Results (`Nonject/Examples/JavaScriptSpecs.lean`):
+`json_encode($s)` in a script has the counterexample `<!--<script>`, which moves the end of
+the script; with `JSON_HEX_TAG` it is proved; in `onclick`, `json_encode` followed by
+`htmlspecialchars` is proved, `htmlspecialchars` alone has a counterexample, since the browser
+undoes it before it reads the script.
+
 ### Known limits
 
 * **Parsers' depth limits** are not modelled: the blocks accept any nesting
@@ -671,7 +684,14 @@ latest stable version (`scripts/test-php.sh`), on generated texts and values, an
   `:`, `/`, `?` or `#` before the hole; then a plain value is allowed and only the
   HTML is checked. A value that is all of the attribute's value must be a nested
   URL site; all of a `srcset` value a nested site of `Blocks.Srcset.list`. Values
-  are not allowed in `style`, event handlers or `<meta content>`.
+  are not allowed in `style`, `<title>`, `<textarea>` or `<meta content>`, and in scripts
+  and event handlers only as a nested site.
+* **JavaScript**: the block is a tokenizer, and only a parser can tell a division from a
+  regular expression: `/` outside comments fails closed. So do template strings, names with
+  characters outside ASCII, numbers other than plain decimal ones, `<!` and `-->`. After a
+  keyword a `-` counts as an operator, so `return ` + an integer is a counterexample for
+  negative values; write `return (` + n + `)`. The checker cannot know whether the content of
+  a script is JavaScript or JSON: the model names it.
 * **srcset**: the block (`Blocks.Srcset.list`, the HTML standard's "parse a srcset
   attribute") fails closed on more than one descriptor per candidate, on `h`
   descriptors, on descriptors from a value, and on more than eight commas in a row

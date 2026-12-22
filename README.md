@@ -28,7 +28,8 @@ Status (design version 2, see `docs/design.md` §14):
 - building blocks (`Nonject/Fmt/Blocks*.lean`): PostgreSQL, MySQL and SQLite, `sh -c`
   command lines, HTML, JSON (`json.loads`, `JSON.parse`), URLs (also nested in
   HTML `href`/`src`; variants for servers that decode `%2F` before they split the
-  path or read `;` path parameters), `srcset`, coreutils lines and NUL
+  path or read `;` path parameters), `srcset`, the JavaScript of inline scripts and event
+  handlers (nested in HTML), coreutils lines and NUL
   records, Python `split`, `splitlines` and `csv.reader`, Java `split`, PHP
   `explode`, `preg_split` (character classes) and `fgetcsv`, with the encoders of the
   same runtimes and libraries. A block is a pushdown automaton:
@@ -181,6 +182,7 @@ The proofs are about the building blocks, so CI compares each with what it model
 - `scripts/test-php.sh`: the PHP blocks and guards against PHP (`mysqli` and
   `PDO::quote` with MySQL and PostgreSQL; `--no-databases` skips those). CI runs it with
   PHP 8.3 and the latest stable version;
+- `scripts/test-javascript.sh`: the JavaScript block against acorn (needs Node and npm);
 - `scripts/test-shells.sh`: the shell block against dash and bash;
 - `scripts/test-html.sh`: the HTML block against html5lib (`pip install html5lib`);
 - `scripts/test-databases.sh`: the SQL blocks against PostgreSQL, MySQL and SQLite (below);

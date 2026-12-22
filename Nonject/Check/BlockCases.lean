@@ -5,7 +5,7 @@ import Nonject
 # `lake exe block-cases`
 
 ```
-lake exe block-cases [--php] [--count N] [--seed S]
+lake exe block-cases [--php | --javascript] [--count N] [--seed S]
 ```
 
 Writes test cases for comparing the building blocks (`Nonject/Fmt/Blocks.lean`) with
@@ -21,7 +21,8 @@ the real functions, one JSON object per line:
 `wc -l`, `ls -b`). The texts are every string up to length 4 over a small alphabet of
 the block's special characters, and random strings. With `--php` it writes the cases of
 the PHP blocks and guards (`Nonject/Fmt/Blocks/Php.lean`) instead, for
-`scripts/BlockPhp.php`.
+`scripts/BlockPhp.php`; with `--javascript` those of the JavaScript block, for
+`scripts/javascript/compare.js`.
 -/
 
 namespace Nonject.Check.BlockCases
@@ -241,27 +242,69 @@ def phpCases (seed : UInt64) (count : Nat) : List Json := Id.run do
       out := out.push (valCase id g v)
   return out.toList
 
-def parseArgs : List String → Bool × Nat × UInt64 → Except String (Bool × Nat × UInt64)
+/-- Pieces of scripts for the JavaScript block. -/
+def jsFragments : List String :=
+  ["var ", "x", "=", " = ", "-5", "5", "0", "1.5", "2e3", "2e-3", "-", "--", "+", "++", " ", "\n", ";",
+   ",", "(", ")", "[", "]", "{", "}", "'a'", "\"a\"", "'\\'", "\"\\u0041\"", "'\\x41'", "\"\\ud83d\\ude00\"",
+   "'\u2028'", "'é'", "é", "/* c */", "/**/", "// c\n", "/", "*", "**", "<", "!", "<!--", "-->", ">",
+   "=>", "===", "?", ":", "?.", ".", "...", "a.b", "return ", "typeof ", "f(", "if (", "&&", "||",
+   "'", "\"", "\\", "`", "#", "$_1", "01", "0x1", "1n", ".5", "5.", "\r", "\t", "\u00a0"]
+
+/-- Statements a value with a sign can stand in, for the values `-5` and `5`. -/
+def jsPlaces : List (String × String) :=
+  [("x = ", ";"), ("f(", ");"), ("f(a, ", ")"), ("x = [", ", 1];"), ("x = {a: ", "};"), ("x = a ? ", " : 1;"),
+   ("x = a + ", ""), ("x = a * ", ""), ("x = a < ", ""), ("x = a - ", ""), ("x = a++ ", ""), ("x = a -", ""),
+   ("return ", ""), ("x = ", " .y"), ("x = ", "[0]"), ("x = ", "/**/.y"), ("x = ", "?.y"), ("x = ", " * 2"),
+   ("x = ", " ** 2"), ("x = ", " ? 1 : 2"), ("x = ", " - 1"), ("x = ", "\n(1)"), ("", ""), ("a ", ""), ("a--", "")]
+
+def jsCases (seed : UInt64) (count : Nat) : List Json := Id.run do
+  let D := JavaScript.script
+  let mut out := blockCases [("javascript", D, ['-', '5', '+', '.', '\'', '/', '*', '=', 'a', ' '])] seed count
+  for (pre, post) in jsPlaces do
+    for v in ["-5", "5", "'a'", "-1.5e3", "- 5", "--5"] do
+      out := out.push (blockCase "javascript" D (pre ++ v ++ post).toList)
+  let mut r : Rng := ⟨seed + 7⟩
+  for _ in [0:4 * count] do
+    let (n, r1) := r.below 7
+    r := r1
+    let mut t := ""
+    for _ in [0:n + 1] do
+      let (f, r2) := r.pick jsFragments
+      r := r2
+      t := t ++ f
+    out := out.push (blockCase "javascript" D t.toList)
+  return out.toList
+
+/-- Which cases to write. -/
+inductive Which where
+  | main | php | javascript
+
+def parseArgs : List String → Which × Nat × UInt64 → Except String (Which × Nat × UInt64)
   | [], o => .ok o
-  | "--php" :: rest, (_, o) => parseArgs rest (true, o)
-  | "--count" :: n :: rest, (php, _, s) =>
+  | "--php" :: rest, (_, o) => parseArgs rest (.php, o)
+  | "--javascript" :: rest, (_, o) => parseArgs rest (.javascript, o)
+  | "--count" :: n :: rest, (w, _, s) =>
     match n.toNat? with
-    | some k => parseArgs rest (php, k, s)
+    | some k => parseArgs rest (w, k, s)
     | none => .error s!"--count: not a number: {n}"
-  | "--seed" :: n :: rest, (php, c, _) =>
+  | "--seed" :: n :: rest, (w, c, _) =>
     match n.toNat? with
-    | some k => parseArgs rest (php, c, k.toUInt64)
+    | some k => parseArgs rest (w, c, k.toUInt64)
     | none => .error s!"--seed: not a number: {n}"
   | a :: _, _ => .error s!"unknown argument: {a}"
 
 def run (args : List String) : IO UInt32 := do
-  match parseArgs args (false, 500, 1) with
+  match parseArgs args (.main, 500, 1) with
   | .error e =>
-    IO.eprintln s!"block-cases: {e}\nusage: lake exe block-cases [--php] [--count N] [--seed S]"
+    IO.eprintln s!"block-cases: {e}\nusage: lake exe block-cases [--php | --javascript] [--count N] [--seed S]"
     return 2
-  | .ok (php, count, seed) =>
+  | .ok (which, count, seed) =>
     let stdout ← IO.getStdout
-    for c in if php then phpCases seed count else cases seed count do
+    let all := match which with
+      | .main => cases seed count
+      | .php => phpCases seed count
+      | .javascript => jsCases seed count
+    for c in all do
       stdout.putStrLn c.compress
     return 0
 

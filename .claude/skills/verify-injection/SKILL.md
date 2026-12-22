@@ -95,6 +95,7 @@ Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
 | a URL for a server that decodes the path before it splits it (`%2F` is `/`) | `Blocks.Url.refDecodedPath` |
 | a URL for a Java servlet container (Tomcat, Jetty: `;` starts path parameters) | `Blocks.Url.refPathParams` |
 | the value of `srcset` / `imagesrcset` (a nested site in HTML, see below) | `Blocks.Srcset.list` |
+| JavaScript in `<script>` or an event handler (a nested site in HTML, see below) | `Blocks.JavaScript.script` |
 | lines (`wc -l`, `while read -r`) | `Blocks.Coreutils.lines` |
 | NUL-terminated records (`find -print0`, `xargs -0`) | `Blocks.Coreutils.nulRecords` |
 | Python `s.split(c)`, `s.split()`, `s.splitlines()` | `Blocks.Py.split c`, `Blocks.Py.splitWs`, `Blocks.Py.splitlines` |
@@ -138,6 +139,23 @@ the list; the list is then checked for the texts the URL's site can write):
 `["<img srcset=\"", .nest Blocks.Srcset.list.format [.nest Blocks.Url.ref.format
 ["/img/", .hole Blocks.Url.encodeURIComponent, ".png"] .raw, " 2x"]
 Blocks.Html.htmlEscape, "\">"]`.
+
+A value in a `<script>` element or an event handler is two layers. All of the element's
+content, or of the attribute's value, is a nested site of the JavaScript block, in a script
+written as it is (`.raw`), in an attribute with the HTML escaper:
+`["<script>", .nest Blocks.JavaScript.script.format ["var user = ", .hole
+(Blocks.Php.jsonEncode { hexTag := true }), ";"] .raw, "</script>"]` and
+`["<a onclick=\"", .nest Blocks.JavaScript.script.format ["show(", .hole
+Blocks.Json.jsStringify, ")"] Blocks.Html.htmlEscape, "\">"]`. Copy the whole script into the
+site. If it has something the block does not read (a regular expression, a division, a
+template string), report the site as not covered, or move the value: a small script that only
+assigns it, a `data-` attribute (`<div data-user="...">` with the JSON block as nested site
+and the HTML escaper as guard), or `<script type="application/json">` with
+`Blocks.Json.document` as nested site. HTML escaping alone is wrong in both places: a script
+is not unescaped, and an event handler is unescaped before the JavaScript is read. A plain
+JSON writer is wrong in a script: `<!--<script>` in a string moves the end of the script, and
+`JSON.stringify` and `json.dumps` also leave `</script>`; write `<` as `\u003C` (PHP:
+`JSON_HEX_TAG`).
 
 Which server reads a request URL decides the block: most read `%2F` as part of a
 segment (`Url.ref`); a backend behind a proxy that decodes the path, or a file
@@ -234,6 +252,8 @@ and at the oldest PHP version the project supports (`composer.json`):
 | `urlencode($s)`, a value of `http_build_query`; `rawurlencode($s)` | `urlencode`; `rawurlencode` |
 | a field of `fputcsv($f, $row, $sep, '"', '')` | `fputcsv sep` |
 
+- `json_encode` in a `<script>` needs `JSON_HEX_TAG`; in an event handler or a `data-`
+  attribute `htmlspecialchars` around it.
 - `json_encode($array)`: write the shape out as a site of the JSON block, with `.join` for a
   list. An array whose shape the code does not fix is *not supported*.
 - `fputcsv` and `fgetcsv` without `escape: ''` are a finding: a field that ends in `\`
@@ -316,7 +336,8 @@ report the finding with that caveat.
 - `NOT PROVED`: with the reason, for example:
   - a hole in a code position: a SQL keyword or identifier (`ORDER BY <hole>`
     with a value that cannot break out is still not data), the command name in a
-    shell, a script, `style` or event handler in HTML, a URL attribute whose
+    shell, a name in a script, `style` in HTML, a value in a script or event handler
+    that is not in a nested site, a URL attribute whose
     scheme is not fixed by constant text before the hole (`href="` + value can
     be `javascript:`; `href="/users/` + value cannot, but then only the HTML is
     checked: model the whole URL with `.nest Blocks.Url.ref.format` to check the
@@ -388,6 +409,6 @@ content: report a shell argument that a program runs as code (`sh -c`, `eval`,
 Always state the trust base with the result: the model's translation of the
 code (tested, not proved); the compiled checker, unless the site has a
 kernel-checked theorem; the building blocks (tested in CI against
-PostgreSQL 17, MySQL 8.4 and SQLite, dash and bash, html5lib, and the Python, Java
+PostgreSQL 17, MySQL 8.4 and SQLite, dash and bash, html5lib, acorn, and the Python, Java
 and PHP runtimes, not against every version or browser); UTF-8 text; the driver for
 parameterised queries; every `opaque` token and `assumed` contract.

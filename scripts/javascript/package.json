@@ -1,0 +1,8 @@
+{
+  "name": "nonject-javascript-oracle",
+  "private": true,
+  "description": "acorn, for scripts/test-javascript.sh",
+  "dependencies": {
+    "acorn": "8.15.0"
+  }
+}

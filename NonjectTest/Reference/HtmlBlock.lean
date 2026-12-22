@@ -6,7 +6,9 @@ import NonjectTest.Reference.Html.Lang
 # The HTML block against the version 1 HTML model
 
 Version 1 emits one `attr name value` token per attribute; the block emits `attrName`
-and `attrValue`. There is no allowed difference in the tokens.
+and `attrValue`. The block also has a `script` token with the content of a `<script>`
+element, which version 1 drops; `scripts/test-html.sh` compares it with html5lib. There is
+no other difference in the tokens.
 -/
 
 namespace NonjectTest.Reference.HtmlBlock
@@ -27,14 +29,16 @@ def oracle (t : List Char) : Result :=
   | .ok ts => .ok (ts.flatMap mapTok)
   | .error e => .error (Nonject.Html.errText e)
 
-def allowed (_ : List Char) (_ _ : Result) : Bool := false
+def allowed (_ : List Char) : Result → Result → Bool
+  | .ok block, .ok oracle => block.filter (·.kind != "script") == oracle
+  | _, _ => false
 
 def alpha : List Char :=
   ['<', '>', '/', '!', '-', '&', ';', '#', 'x', '"', '\'', '=', ' ', 's', 'a', 'A', '\r', '\x00']
 
 def cases (n count : Nat) : List (List Char) :=
   texts Html.document alpha n count ++
-    ["<script>a</script>", "<SCRIPT>a</sCrIpt>", "<script><!--</script>", "<title>&amp;</title>",
+    ["<script>a</script>", "<script>a<b</scripts></</script>", "<SCRIPT>a</sCrIpt>", "<script><!--</script>", "<title>&amp;</title>",
      "<textarea/>", "<a href=\"x&amp;y\">", "&#x1F600;", "&#128512;", "&#0;", "&#x80;", "&lang;",
      "&abcdefghi;", "<meta content=\"x\">", "<a onclick='x'>", "<svg>", "<!DOCTYPE html>",
      "<a b c=d e>", "<a b='1'c>", "</a b>", "<!--->", "<!-- a --!>"].map String.toList

@@ -54,13 +54,15 @@ def tokenize(text):
             out.append(["comment"])
         elif kind == "Doctype":
             out.append(["doctype"])
-    # Raw text content is not part of the model's tokens.
-    result, skip = [], False
+    # The content of a script is a token of its own, that of the other raw text elements
+    # is not part of the model's tokens.
+    result, raw = [], None
     for t in out:
-        if skip and t[0] == "text":
-            continue
-        skip = t[0] == "start" and t[1] in RAWTEXT | RCDATA | {"script"}
-        result.append(t)
+        if raw == "script":
+            result.append(["script", t[1] if t[0] == "text" else ""])
+        if t[0] != "text" or not raw:
+            result.append(t)
+        raw = t[1] if t[0] == "start" and t[1] in RAWTEXT | RCDATA | {"script"} else None
     return [t for t in result if t != ["text", ""]]
 
 

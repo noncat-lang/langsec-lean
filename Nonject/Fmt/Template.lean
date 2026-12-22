@@ -73,6 +73,9 @@ structure Format where
   code : K → Bool := fun _ => false
   /-- Sub-modes where a value must be the text of a nested site (`Part.nest`), and why. -/
   nestOnly : C.S → Option String := fun _ => none
+  /-- Token kinds whose content ends with a constant text that belongs to the delimiter
+  (`</script` of a script): the text. It is not part of a nested site's text. -/
+  closing : K → List Char := fun _ => []
 
 /-- A format from a context whose token depends on the sub-mode only through its
 identity: the sub-modes are the token kinds, and the input may end where the context

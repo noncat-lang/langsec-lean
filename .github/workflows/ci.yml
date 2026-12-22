@@ -63,6 +63,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: JavaScript block against acorn
+        run: scripts/test-javascript.sh
       - name: Building blocks against Python, Java, Node, wc and ls
         run: scripts/test-blocks.sh
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0

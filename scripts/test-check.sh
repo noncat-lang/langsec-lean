@@ -85,6 +85,11 @@ check_module Nonject.Examples.PhpSpecs '{"titleAttribute": "proved",
   "grepArg": "proved", "grepCmd": "counterexample", "csvRow": "proved",
   "csvOneField": "counterexample", "keyValue": "proved", "tagList": "proved",
   "dataAttribute": "proved", "searchLink": "proved"}'
+check_module Nonject.Examples.JavaScriptSpecs '{"scriptJsonEncode": "counterexample",
+  "scriptJsonEncodeHexTag": "proved", "scriptStringify": "counterexample",
+  "scriptHtmlEscape": "counterexample", "scriptId": "proved", "scriptList": "proved",
+  "jsonScript": "proved", "onclickJsonEncode": "proved", "onclickHtmlEscape": "counterexample",
+  "callbackName": "not-proved"}'
 check_module Nonject.Examples.UrlSpecs '{"searchLink": "proved",
   "userLinkHtmlOnly": "counterexample", "fileLinkQuote": "counterexample",
   "userLinkComponent": "counterexample", "userLinkId": "proved", "imageLink": "proved",

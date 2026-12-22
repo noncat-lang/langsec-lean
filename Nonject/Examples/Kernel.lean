@@ -5,6 +5,7 @@ import Nonject.Examples.JsonSpecs
 import Nonject.Examples.UrlSpecs
 import Nonject.Examples.AdHoc
 import Nonject.Examples.PhpSpecs
+import Nonject.Examples.JavaScriptSpecs
 
 /-!
 # Kernel-checked verdicts
@@ -227,5 +228,28 @@ theorem phpKeyValue_sound : Php.keyValue.Sound :=
 /-- PHP: `preg_split('/[,;]/', $s)`. -/
 theorem phpTagList_sound : Php.tagList.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- JavaScript in `<script>`: integers as arguments. -/
+theorem scriptId_sound : JavaScript.scriptId.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- JavaScript in `onclick`: `json_encode`, then `htmlspecialchars`. -/
+theorem onclickJsonEncode_sound : JavaScript.onclickJsonEncode.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- JavaScript in `<script>`: `json_encode` leaves `<!--`. -/
+theorem scriptJsonEncode_insecure : ¬ JavaScript.scriptJsonEncode.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "var user = \"a\";".toList .nil)
+    (.str "var user = \"<!--<script>\";".toList .nil)
+    (by decide +kernel)
+
+/-- JavaScript in `onclick`: `htmlspecialchars` alone (the inner site). -/
+theorem onclickHtmlEscape_insecure :
+    ∃ t, JavaScript.onclickHtmlEscape.innerPath? [0] = some t ∧ ¬ t.Sound :=
+  SiteSpec.not_sound_at _ [0]
+    (.str "a".toList .nil)
+    (.str "');alert(1);//".toList .nil)
+    (by decide +kernel)
 
 end Nonject.Examples.Kernel

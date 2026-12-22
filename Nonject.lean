@@ -20,6 +20,7 @@ import Nonject.Fmt.Blocks.Shell
 import Nonject.Fmt.Blocks.Html
 import Nonject.Fmt.Blocks.Url
 import Nonject.Fmt.Blocks.Srcset
+import Nonject.Fmt.Blocks.JavaScript
 import Nonject.Fmt.Blocks.Encoders
 import Nonject.Fmt.Blocks.Php
 import Nonject.DiffTest
@@ -28,6 +29,7 @@ import Nonject.Examples.ShellSpecs
 import Nonject.Examples.HtmlSpecs
 import Nonject.Examples.JsonSpecs
 import Nonject.Examples.UrlSpecs
+import Nonject.Examples.JavaScriptSpecs
 import Nonject.Examples.AdHoc
 import Nonject.Examples.PhpSpecs
 import Nonject.Examples.Kernel
