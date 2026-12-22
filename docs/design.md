@@ -575,6 +575,14 @@ counterexample that the real system confirms:
   attribute; replayed through the Java code and the Spring app and parsed with
   html5lib in CI.
 
+A number with a sign is one token of the SQL blocks where only an operand can follow
+(`WHERE id = -5`, `IN (1, -5)`), so an integer variable there is proved for negative
+values too (`orderByIdInt`). The lexer still reads `-` as an operator after a word: it
+does not tell `LIMIT -5` from `price -5`. PostgreSQL reads `-5::int` as `-(5::int)`, so a
+cast after such a number is an error of the block; the number's token covers the blanks
+after it, so that `5` and `-5` leave the lexer in the same state. CI compares each such
+query with the same query with parentheses around the number, on both databases.
+
 ### Known limits
 
 * **Parsers' depth limits** are not modelled: the blocks accept any nesting

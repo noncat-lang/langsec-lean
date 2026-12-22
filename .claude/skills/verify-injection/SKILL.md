@@ -155,7 +155,9 @@ should do:
 Ready-made guards for common library functions:
 
 - SQL: `Blocks.Sql.quoteDoubling`, `Blocks.Sql.backslashEscape`,
-  `Blocks.Sql.mysqlRealEscapeString`, `Blocks.Sql.digits`;
+  `Blocks.Sql.mysqlRealEscapeString`, `Blocks.Sql.digits`, `Blocks.Sql.integer`
+  (`-?(0|[1-9][0-9]*)`, the text of an integer variable; the hole's value is the text
+  after the conversion);
 - shell: `Blocks.Sh.sqEscape` (inside `'...'`), `Blocks.Sh.dqEscape` (inside
   `"..."`), `Blocks.Sh.shlexQuote` (Python's `shlex.quote`), also
   `Blocks.Py.shlexQuote`;
@@ -260,6 +262,12 @@ report the finding with that caveat.
     URL too). For a hole that chooses between names, write one fixed text per
     allowed name instead;
   - two holes in one token;
+  - an integer that may be negative, in SQL: it is proved after `=`, `<`, `>`, `+`, `*`,
+    `/`, `(`, `[`, `,` and `- `, where `-5` is one number. After a word (`LIMIT -5`), an
+    operand or directly after `-` (`--5` is a comment) the checker reports `-5` as a
+    counterexample; so does PostgreSQL's `-5::int`, which is `-(5::int)`. Fix the code: check
+    for a minimum of 0 (`LIMIT`), or write parentheses around the value
+    (`(` + n + `)::int`);
   - an empty list that cannot be told apart from a list with one empty item
     (`[]` and `[""]` give the same text): declare `nonEmpty` only if the code
     guarantees it, or fix the code;

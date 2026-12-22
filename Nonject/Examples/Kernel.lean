@@ -36,6 +36,14 @@ theorem userLookupPostgres_sound : userLookupPostgres.Sound :=
 theorem userLookupMysqlEscaped_sound : userLookupMysqlEscaped.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
 
+/-- SQL, PostgreSQL: integers after `=` and in a list, negative ones included. -/
+theorem orderByIdInt_sound : orderByIdInt.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- SQL, MySQL: the same. -/
+theorem orderByIdIntMysql_sound : orderByIdIntMysql.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
 /-- `sh -c`: `shlex.quote`. -/
 theorem convertShlex_sound : convertShlex.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
@@ -93,6 +101,13 @@ theorem sortByColumn_insecure : ¬ sortByColumn.Sound :=
   SiteSpec.not_sound_of_refutes _
     (.str "a".toList .nil)
     (.str "1 OR 1=1".toList .nil)
+    (by decide +kernel)
+
+/-- SQL: a negative integer right after `-` starts a comment. -/
+theorem priceMinusInt_insecure : ¬ priceMinusInt.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "1".toList .nil)
+    (.str "-5".toList .nil)
     (by decide +kernel)
 
 /-- `sh -c`: an unquoted value. -/

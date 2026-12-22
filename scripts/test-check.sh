@@ -17,7 +17,14 @@ expected = {
     "Nonject.Examples.likeSearch": "proved",
     # The value after ORDER BY is an identifier; quote doubling leaves 1 OR 1=1 alone.
     "Nonject.Examples.sortByColumn": "counterexample",
+    "Nonject.Examples.orderByIdInt": "proved",
+    "Nonject.Examples.orderByIdIntMysql": "proved",
+    "Nonject.Examples.priceMinusInt": "counterexample",
+    "Nonject.Examples.limitInt": "counterexample",
+    "Nonject.Examples.castInt": "counterexample",
 }
+# Integers only: the counterexample is a negative number, not an injected OR.
+integers = {"Nonject.Examples.priceMinusInt", "Nonject.Examples.limitInt", "Nonject.Examples.castInt"}
 ok = True
 for decl, status in expected.items():
     got = reports.get(decl, {}).get("status")
@@ -25,7 +32,11 @@ for decl, status in expected.items():
         print(f"FAIL {decl}: expected {status}, got {got}")
         ok = False
 for decl, r in reports.items():
-    if r["status"] == "counterexample" and " OR " not in r["query"]:
+    if decl in integers:
+        if r.get("value") != "-5":
+            print(f"FAIL {decl}: expected the counterexample -5, got {r.get('value')}")
+            ok = False
+    elif r["status"] == "counterexample" and " OR " not in r["query"]:
         print(f"FAIL {decl}: counterexample does not inject OR: {r['query']}")
         ok = False
 if set(reports) != set(expected):

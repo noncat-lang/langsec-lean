@@ -25,6 +25,14 @@ def mysqlRealEscapeString : Guard := .table Encoder.mysqlRealEscapeString
 `\d+` with ASCII semantics). -/
 def digits : Guard := .regex (Regex.plus (.cls (.oneOf "0123456789".toList)))
 
+/-- An integer as programs write one, optionally negative (`-?(0|[1-9][0-9]*)`): the text
+of an integer variable in Java, Python or JavaScript, PHP's `(int)$x`. The value of the
+hole is the text after the conversion. -/
+def integer : Guard :=
+  let digit : Regex := .cls (.oneOf "0123456789".toList)
+  .regex (.seq (.opt (.chr '-'))
+    (.alt (.chr '0') (.seq (.cls (.oneOf "123456789".toList)) (.star digit))))
+
 end Sql
 
 namespace Sh

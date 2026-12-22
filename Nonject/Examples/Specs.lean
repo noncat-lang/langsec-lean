@@ -12,7 +12,11 @@ Input for `lake exe check Nonject.Examples.Specs`. One site for each verdict:
 * `orderByIdRaw`: counterexample (a number context without a validator);
 * `nameSearchRaw`: counterexample (a string concatenated without encoding);
 * `likeSearch`: proved (the hole sits inside a `LIKE` pattern, between `%` signs);
-* `sortByColumn`: not proved (a hole after `ORDER BY` is an identifier: SQL code).
+* `sortByColumn`: not proved (a hole after `ORDER BY` is an identifier: SQL code);
+* `orderByIdInt`, `orderByIdIntMysql`: proved (an integer after `=`, negative ones included);
+* `priceMinusInt`: counterexample (`total - 5` and `total --5`: a comment);
+* `limitInt`: counterexample (a word before `-5`: not told apart from `price -5`);
+* `castInt`: counterexample (`-5::int` is `-(5::int)`).
 -/
 
 namespace Nonject.Examples
@@ -56,5 +60,32 @@ def sortByColumn : SiteSpec where
   name := "sortByColumn (PostgreSQL, hole after ORDER BY)"
   fmt := Blocks.Sql.postgres.format
   parts := ["SELECT * FROM users ORDER BY ", .hole Blocks.Sql.quoteDoubling]
+
+def orderByIdInt : SiteSpec where
+  name := "orderById (PostgreSQL, an integer)"
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM orders WHERE id = ", .hole Blocks.Sql.integer, " AND qty IN (",
+    .join ", " [.hole Blocks.Sql.integer] (nonEmpty := true), ")"]
+
+def orderByIdIntMysql : SiteSpec where
+  name := "orderById (MySQL, an integer)"
+  fmt := Blocks.Sql.mysql.format
+  parts := ["SELECT * FROM orders WHERE id = ", .hole Blocks.Sql.integer, " AND qty IN (",
+    .join ", " [.hole Blocks.Sql.integer] (nonEmpty := true), ")"]
+
+def priceMinusInt : SiteSpec where
+  name := "price minus an integer (PostgreSQL)"
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT total -", .hole Blocks.Sql.integer, " FROM orders"]
+
+def limitInt : SiteSpec where
+  name := "limit (PostgreSQL, an integer)"
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM orders LIMIT ", .hole Blocks.Sql.integer]
+
+def castInt : SiteSpec where
+  name := "an integer with a cast (PostgreSQL)"
+  fmt := Blocks.Sql.postgres.format
+  parts := ["SELECT * FROM orders WHERE id = ", .hole Blocks.Sql.integer, "::int"]
 
 end Nonject.Examples

@@ -184,8 +184,9 @@ The proofs are about the building blocks, so CI compares each with what it model
 
 The SQL blocks must match the database.
 `scripts/test-databases.sh` generates queries with `lake exe db-cases`, lets the
-block predict each result (a string literal's content, a number, or `1` after
-a comment), and checks that PostgreSQL and MySQL return exactly that. CI runs it
+block predict each result (a string literal's content, a number, the same result for
+`= -5` as for `= (-5)`, or `1` after a comment), and checks that PostgreSQL and MySQL
+return exactly that. CI runs it
 against PostgreSQL 17 and MySQL 8.4. Locally, for example:
 
 ```sh

@@ -98,6 +98,15 @@ def main():
                    ("rejects" if err else "accepts"))] += 1
             continue
         ok = False
+        if "same" in expect:
+            # A number with a sign: as with parentheses around it, errors included.
+            rows2, err2 = run(conns[dialect], expect["same"])
+            ok = rows == rows2 and (err is None) == (err2 is None)
+            outcome = "agree" + (" (both reject)" if err else "") if ok else "MISMATCH"
+            stats[(dialect, family, outcome)] += 1
+            if not ok:
+                mismatches.append((dialect, query, expect, (rows, rows2), err or err2))
+            continue
         if err is None and len(rows) == 1 and len(rows[0]) == 1:
             v = rows[0][0]
             if "string" in expect:
