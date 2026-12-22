@@ -10,7 +10,8 @@ block covers a construct, failing closed everywhere else.
 Tokens: `text` (character data, references decoded; one before every `<` and at the
 end, even when empty), `startTag` (the lowercased name), then per attribute
 `attrName` (lowercased) and `attrValue` (decoded; empty for an attribute without a
-value), then `tagEnd` (`/` if self-closing); `endTag`, `comment`, `doctype`.
+value), then `tagEnd` (`/` if self-closing); `endTag`, `comment`, `doctype`; `script`, the
+content of a `<script>` element, before its `endTag`.
 
 ## What the block covers
 
@@ -19,7 +20,7 @@ Text, with the named character references of HTML 4.01 and `&apos;`, `&#NNN;` an
 unquoted attribute values and attributes without a value; end tags without
 attributes; comments and `<!DOCTYPE ...>`; the raw text elements `script`, `style`,
 `xmp`, `iframe`, `noembed`, `noframes`, `textarea`, `title`, whose content is skipped
-up to the end tag (in a `script`, `<!` is an error: it may start the script data
+(for `script`: is a token) up to the end tag (in a `script`, `<!` is an error: it may start the script data
 escape states).
 
 ## Fail closed
@@ -32,20 +33,26 @@ unquoted values; `<!-->`, `<!--->`, `--!>`; CDATA; the elements `plaintext`,
 ## Places for values
 
 Text and quoted attribute values, except where the value is code or picks what a URL
-does: event handlers (`on*`), `style`, `srcdoc`, `srcset` (but see below), `<meta content>`, and URL
+does: event handlers (`on*`, but see below), `style`, `srcdoc`, `srcset` (but see below),
+`<meta content>`, and URL
 attributes (`href`, `src`, ...) until the constant text of the value has a `:`, `/`,
 `?` or `#` (else the value could start with `javascript:`). A value that is all of a
 URL attribute's value is allowed as a nested site of the URL block
 (`Part.nest Blocks.Url.ref.format [...] htmlEscape`, `Desc.nestOnly`): the URL block
 then checks the URL. Likewise all of a `srcset` value, as a nested site of
-`Blocks.Srcset.list`, whose URLs are nested sites of the URL block. Not in unquoted values, raw text, comments, or inside a tag.
+`Blocks.Srcset.list`, whose URLs are nested sites of the URL block. All of an event
+handler's value and all of a script's content are allowed as a nested site of the
+JavaScript block (`Blocks.JavaScript.script`; a script of the type `application/json` as one
+of `Blocks.Json.document`): the block does not look at the script's type. Not in unquoted
+values, other raw text, comments, or inside a tag.
 
 ## Compared with
 
 The version 1 HTML model (`NonjectTest/Reference/Html/`) on many texts, and through
-it with html5lib (`scripts/test-html.sh`). One difference is on purpose: in a URL
-attribute, a character reference before the hole does not fix the scheme for the block
-(version 1 looks at the decoded character).
+it with html5lib; also directly with html5lib, the content of scripts included
+(`scripts/test-html.sh`). One difference is on purpose: in a URL attribute, a character
+reference before the hole does not fix the scheme for the block (version 1 looks at the
+decoded character).
 -/
 
 namespace Nonject.Fmt.Blocks.Html
@@ -251,7 +258,7 @@ def attrStep (n : Node) (c : Char) : Node :=
 def Cls.why : Cls → String
   | .plain => ""
   | .url => "a URL attribute before its scheme is fixed (the value could start with javascript:; put constant text with ':', '/', '?' or '#' before the hole, or model the whole URL with Part.nest Blocks.Url.ref.format)"
-  | .js => "an event handler attribute (its value is JavaScript)"
+  | .js => "an event handler attribute (its value is JavaScript; model the whole value with Part.nest Blocks.JavaScript.script.format [...] and the HTML escaper as its guard)"
   | .css => "the style attribute (its value is CSS)"
   | .doc => "the srcdoc attribute (its value is an HTML document)"
   | .srcset => "a srcset attribute (a list of URLs; model the whole value with Part.nest Blocks.Srcset.list.format [...] htmlEscape, and each URL in it with Part.nest Blocks.Url.ref.format)"
@@ -307,6 +314,8 @@ inductive St where
   | doctype
   | rawText (i k : Nat)
   | rawEnd (i : Nat)
+  /-- At the `>` of `</script>`. -/
+  | scriptEnd
   deriving DecidableEq, Repr, Hashable
 
 instance : BEq St := ⟨fun a b => decide (a = b)⟩
@@ -333,7 +342,7 @@ def all : List St :=
     clss.flatMap fun c => [.afterAttrName t c, .beforeAttrValue t c, .unq t c]) ++
   vals.flatMap (fun (t, c, q, ph) => [.val t c q ph, .ref (.val t c q ph)]) ++
   [.markup, .commentOpen] ++ [CSub.start, .startDash, .body, .dash, .dashDash].map .comment ++
-  [.doctype] ++
+  [.doctype, .scriptEnd] ++
   (List.range rawTextTags.length).flatMap fun i =>
     .rawEnd i :: (List.range ((rawTextTags.getD i "").length + 2)).map (.rawText i)
 
@@ -344,6 +353,10 @@ def nameRules (cs : List Char) (next : Char → St) : List (List Char × SAct St
   cs.map fun c => ([c], .go [] (if lower c = c then .keep else .lit [lower c]) (next c))
 
 def badRule : List (List Char × SAct St) := [(bad, .fail "NUL or carriage return")]
+
+/-- Why a plain value may not stand in a script. -/
+def scriptWhy : String :=
+  "a value in a script is a value in JavaScript code; model the whole content of the element as a nested site (Part.nest Blocks.JavaScript.script.format [...] .raw; for a script of type application/json, Blocks.Json.document)"
 
 def state : St → SState St
   | .data =>
@@ -415,7 +428,7 @@ def state : St → SState St
       dflt := .keep (.unq t c)
       atEnd := .fail "unterminated tag", hole := false }
   | .val t c q ph =>
-    let ok := c = .plain || c = .url || c = .srcset
+    let ok := c = .plain || c = .url || c = .srcset || c = .js
     let next := if c = .url && ph = .empty then Ph.open else ph
     { name := if c = .url && ph = .empty then "at the start of a URL attribute value"
         else if c = .plain || (c = .url && ph = .fixed) then "in a quoted attribute value"
@@ -432,7 +445,7 @@ def state : St → SState St
       nestOnly := if c = .url && ph = .empty then some
           "a value that is all of a URL attribute could start with javascript:; model the URL as a nested site (Part.nest Blocks.Url.ref.format [...] guard), or put constant text with ':', '/', '?' or '#' before the hole"
         else if c = .url && ph = .open then some c.why
-        else if c = .srcset then some c.why
+        else if c = .srcset || c = .js then some c.why
         else none }
   | .unq t c =>
     { name := "in an unquoted attribute value (put the value in quotes)", kind := some "attrValue"
@@ -481,6 +494,8 @@ def state : St → SState St
   | .rawText i k =>
     let name := rawTextTags.getD i ""
     let target := ['<', '/'] ++ name.toList
+    -- The content of a script is a token, for a nested site; that of the others is dropped.
+    let next (s : St) : SAct St := if name = "script" then .keep s else .drop s
     let r : List (List Char × SAct St) :=
       if k ≥ target.length then []
       else
@@ -488,25 +503,40 @@ def state : St → SState St
         (if k = 1 && name = "script" then [(['!'], .fail "<! inside a script (script data escape states)")]
           else []) ++
         [((if 'a' ≤ tc && tc ≤ 'z' then [tc, Char.ofNat (tc.toNat - 32)] else [tc]),
-          .drop (if k + 1 = target.length then .rawEnd i else .rawText i (k + 1))),
-         (['<'], .drop (.rawText i 1))]
-    { name := s!"in <{name}>", rules := badRule ++ r
-      dflt := if k ≥ target.length then .fail "internal" else .drop (.rawText i 0)
-      atEnd := .fail "unterminated raw text element", hole := false }
+          next (if k + 1 = target.length then .rawEnd i else .rawText i (k + 1))),
+         (['<'], next (.rawText i 1))]
+    { name := s!"in <{name}>", kind := if name = "script" then some "script" else none
+      rules := badRule ++ r
+      dflt := if k ≥ target.length then .fail "internal" else next (.rawText i 0)
+      atEnd := .fail "unterminated raw text element", hole := name = "script" && k = 0
+      nestOnly := if name = "script" then some scriptWhy else none }
   | .rawEnd i =>
     let name := rawTextTags.getD i ""
-    { name := s!"after </{name}"
-      rules := badRule ++ [(['>'], .go [tok "endTag" name] .drop .data),
+    let script := name = "script"
+    { name := s!"after </{name}", kind := if script then some "script" else none
+      rules := badRule ++ [(['>'], if script then .close .scriptEnd else .go [tok "endTag" name] .drop .data),
           (spaces ++ ['/'], .fail "an end tag with attributes or spaces"),
-          (['<'], .drop (.rawText i 1))]
-      dflt := .drop (.rawText i 0)
+          (['<'], if script then .keep (.rawText i 1) else .drop (.rawText i 1))]
+      dflt := if script then .keep (.rawText i 0) else .drop (.rawText i 0)
       atEnd := .fail "unterminated raw text element", hole := false }
+  | .scriptEnd =>
+    { name := "at the end of </script>", rules := [(['>'], .go [tok "endTag" "script"] .drop .data)]
+      dflt := .fail "internal", atEnd := .fail "internal", hole := false }
+
+/-- Takes `</script` off a script's content. -/
+def scriptContent (ts : List Tok) : List Tok :=
+  ts.map fun t =>
+    if t.kind = "script" then { t with text := t.text.take (t.text.length - "</script".length) }
+    else t
 
 /-- `document`, with the state table still to be built. -/
 def documentBuilt : Desc :=
   { build "HTML" all .data state with
+    normalize := scriptContent
+    closing := [("script", "</script")]
     valid := fun c => c != '\x00' && c != '\r'
-    attacks := ["<script>alert(1)</script>", "\"><script>", "' onmouseover='x", "&", "</textarea>"]
+    attacks := ["<script>alert(1)</script>", "\"><script>", "' onmouseover='x",
+      "\" onmouseover=\"x", "&", "</textarea>", "</script>", "<!--<script>"]
     sample := "a"
     markers := ["startTag", "endTag", "attrName", "comment"]
     decoders := [decodeRef] }

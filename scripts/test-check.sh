@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 out=$(lake exe check --json Nonject.Examples.Specs || true)
 python3 - "$out" <<'PY'
-import json, sys
+import json, re, sys
 reports = {r["decl"]: r for r in json.loads(sys.argv[1])}
 expected = {
     "Nonject.Examples.userLookupPostgres": "proved",
@@ -17,7 +17,17 @@ expected = {
     "Nonject.Examples.likeSearch": "proved",
     # The value after ORDER BY is an identifier; quote doubling leaves 1 OR 1=1 alone.
     "Nonject.Examples.sortByColumn": "counterexample",
+    "Nonject.Examples.orderByIdInt": "proved",
+    "Nonject.Examples.orderByIdIntMysql": "proved",
+    "Nonject.Examples.priceMinusInt": "counterexample",
+    "Nonject.Examples.limitInt": "counterexample",
+    "Nonject.Examples.castInt": "counterexample",
+    "Nonject.Examples.userLookupSqlite": "proved",
+    "Nonject.Examples.userLookupSqliteBackslash": "counterexample",
+    "Nonject.Examples.tableNameBracket": "counterexample",
 }
+# Integers only: the counterexample is a negative number, not an injected OR.
+integers = {"Nonject.Examples.priceMinusInt", "Nonject.Examples.limitInt", "Nonject.Examples.castInt"}
 ok = True
 for decl, status in expected.items():
     got = reports.get(decl, {}).get("status")
@@ -25,7 +35,15 @@ for decl, status in expected.items():
         print(f"FAIL {decl}: expected {status}, got {got}")
         ok = False
 for decl, r in reports.items():
-    if r["status"] == "counterexample" and " OR " not in r["query"]:
+    if decl in integers:
+        if not re.fullmatch(r"-[0-9]+", r.get("value", "")):
+            print(f"FAIL {decl}: expected a negative integer, got {r.get('value')}")
+            ok = False
+    elif decl == "Nonject.Examples.tableNameBracket":
+        if "]" not in r.get("value", ""):
+            print(f"FAIL {decl}: expected a value with ], got {r.get('value')}")
+            ok = False
+    elif r["status"] == "counterexample" and " OR " not in r["query"]:
         print(f"FAIL {decl}: counterexample does not inject OR: {r['query']}")
         ok = False
 if set(reports) != set(expected):
@@ -59,6 +77,19 @@ check_module Nonject.Examples.JsonSpecs '{"profileRaw": "counterexample",
   "profileDumpsAscii": "proved",
   "tagsStringify": "proved", "orderRaw": "counterexample", "orderDigits": "counterexample",
   "orderInteger": "proved", "nestedWrongDepth": "not-proved"}'
+check_module Nonject.Examples.PhpSpecs '{"titleAttribute": "proved",
+  "titleAttributeCompat": "counterexample", "titleStripTags": "counterexample",
+  "orderById": "proved", "orderByIdAfterNumber": "counterexample",
+  "nameAddslashesMysql": "proved", "nameAddslashesPostgres": "counterexample",
+  "nameQuotePostgres": "proved", "nameQuoteSqlite": "proved",
+  "grepArg": "proved", "grepCmd": "counterexample", "csvRow": "proved",
+  "csvOneField": "counterexample", "keyValue": "proved", "tagList": "proved",
+  "dataAttribute": "proved", "searchLink": "proved"}'
+check_module Nonject.Examples.JavaScriptSpecs '{"scriptJsonEncode": "counterexample",
+  "scriptJsonEncodeHexTag": "proved", "scriptStringify": "counterexample",
+  "scriptHtmlEscape": "counterexample", "scriptId": "proved", "scriptList": "proved",
+  "jsonScript": "proved", "onclickJsonEncode": "proved", "onclickHtmlEscape": "counterexample",
+  "callbackName": "not-proved"}'
 check_module Nonject.Examples.UrlSpecs '{"searchLink": "proved",
   "userLinkHtmlOnly": "counterexample", "fileLinkQuote": "counterexample",
   "userLinkComponent": "counterexample", "userLinkId": "proved", "imageLink": "proved",

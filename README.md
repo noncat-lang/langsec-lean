@@ -25,18 +25,20 @@ Status (design version 2, see `docs/design.md` §14):
   validators and guarded alternatives; `SiteSpec.verdict_sound` proves that a
   `proved` verdict means the statement above, and `SiteSpec.sound_of_isProved`
   gives it as a theorem checked by the kernel (`decide +kernel`);
-- building blocks (`Nonject/Fmt/Blocks*.lean`): PostgreSQL and MySQL, `sh -c`
+- building blocks (`Nonject/Fmt/Blocks*.lean`): PostgreSQL, MySQL and SQLite, `sh -c`
   command lines, HTML, JSON (`json.loads`, `JSON.parse`), URLs (also nested in
   HTML `href`/`src`; variants for servers that decode `%2F` before they split the
-  path or read `;` path parameters), `srcset`, coreutils lines and NUL
-  records, Python `split`, `splitlines` and `csv.reader`, Java `split`, with the
-  encoders of the same runtimes and libraries. A block is a pushdown automaton:
+  path or read `;` path parameters), `srcset`, the JavaScript of inline scripts and event
+  handlers (nested in HTML), coreutils lines and NUL
+  records, Python `split`, `splitlines` and `csv.reader`, Java `split`, PHP
+  `explode`, `preg_split` (character classes) and `fgetcsv`, with the encoders of the
+  same runtimes and libraries. A block is a pushdown automaton:
   nested comments and JSON nest to any depth;
 - `lake exe check`, `lake exe difftest` (encoders, validators and consumers),
   `lake exe axiom-audit`, and the case generators for the CI comparisons;
-- the agent skill `.claude/skills/verify-injection/`, demos in Python, Java and
-  TypeScript (`examples/`), and integration tests from other Lake projects
-  (`tests/consumer/`, `tests/git-consumer/`, a Spring Boot app);
+- the agent skill `.claude/skills/verify-injection/`, demos in Python, Java,
+  TypeScript and PHP (`examples/`), and integration tests from other Lake projects
+  (`tests/consumer/`, `tests/git-consumer/`, a Spring Boot app, a Slim app);
 - the version 1 models of SQL, the shell and HTML are test oracles only
   (`NonjectTest/Reference/`): `lake exe reference-compare` checks in CI that the
   building blocks agree with them.
@@ -63,11 +65,12 @@ rev = "main"   # better: pin a commit
 `lake exe check` and `lake exe difftest` then work from that project.
 `tests/consumer/` is such a project, with Python, Java and TypeScript code that
 builds SQL, Java code that builds HTML with `+` (with a hand-written escaper, and
-with the OWASP Java Encoder), and their models; `scripts/test-consumer.sh` runs it
-in CI. `scripts/test-spring.sh` adds a Spring Boot app (`tests/consumer/spring`)
+with the OWASP Java Encoder), a PHP shop (templates, CSV, a shell command), and their
+models; `scripts/test-consumer.sh` runs it in CI. `scripts/test-spring.sh` adds a Spring Boot app (`tests/consumer/spring`)
 and sends it real requests: the counterexamples inject, the proved sites keep
 their structure, and Tomcat reads the paths of the URL block's cases as the block
-with `;` path parameters does. Both use a path dependency; `scripts/test-git-consumer.sh [REV]`
+with `;` path parameters does. `scripts/test-slim.sh` does the same with a PHP app
+(`tests/consumer/slim`: Slim, Twig, and SQL for SQLite). All use a path dependency; `scripts/test-git-consumer.sh [REV]`
 also checks the real thing: a fresh project that requires nonject by git URL at a
 pushed commit (CI passes the commit under test), builds a SQL, a shell and an HTML
 site against it, and runs `lake exe check` and `lake exe difftest` there.
@@ -177,9 +180,13 @@ The proofs are about the building blocks, so CI compares each with what it model
   blocks and their encoders against Python (`urllib.parse` for URLs, the HTML
   standard's srcset algorithm), Java, Node (its WHATWG `URL`), `wc -l` and `ls`
   (`lake exe block-cases`);
+- `scripts/test-php.sh`: the PHP blocks and guards against PHP (`mysqli` and
+  `PDO::quote` with MySQL and PostgreSQL; `--no-databases` skips those). CI runs it with
+  PHP 8.3 and the latest stable version;
+- `scripts/test-javascript.sh`: the JavaScript block against acorn (needs Node and npm);
 - `scripts/test-shells.sh`: the shell block against dash and bash;
 - `scripts/test-html.sh`: the HTML block against html5lib (`pip install html5lib`);
-- `scripts/test-databases.sh`: the SQL blocks against PostgreSQL and MySQL (below);
+- `scripts/test-databases.sh`: the SQL blocks against PostgreSQL, MySQL and SQLite (below);
 - `lake exe reference-compare`: the SQL, shell and HTML blocks against the
   version 1 models, on generated texts.
 
@@ -187,8 +194,9 @@ The proofs are about the building blocks, so CI compares each with what it model
 
 The SQL blocks must match the database.
 `scripts/test-databases.sh` generates queries with `lake exe db-cases`, lets the
-block predict each result (a string literal's content, a number, or `1` after
-a comment), and checks that PostgreSQL and MySQL return exactly that. CI runs it
+block predict each result (a string literal's content, a number, the same result for
+`= -5` as for `= (-5)`, or `1` after a comment), and checks that PostgreSQL, MySQL
+and SQLite (Python's `sqlite3`) return exactly that. CI runs it
 against PostgreSQL 17 and MySQL 8.4. Locally, for example:
 
 ```sh

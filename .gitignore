@@ -1,2 +1,4 @@
 /.lake
 __pycache__/
+/scripts/javascript/node_modules
+/tests/consumer/slim/vendor

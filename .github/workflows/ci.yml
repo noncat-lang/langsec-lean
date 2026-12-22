@@ -7,6 +7,13 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: nonject
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_USER: root
+      MYSQL_PASSWORD: nonject
     services:
       postgres:
         image: postgres:17
@@ -39,14 +46,7 @@ jobs:
         run: scripts/test-difftest.sh
       - name: SQL, shell and HTML blocks against the version 1 models
         run: lake exe reference-compare --count 5000
-      - name: Lexer model against PostgreSQL 17 and MySQL 8.4
-        env:
-          PGHOST: 127.0.0.1
-          PGUSER: postgres
-          PGPASSWORD: nonject
-          MYSQL_HOST: 127.0.0.1
-          MYSQL_USER: root
-          MYSQL_PASSWORD: nonject
+      - name: Lexer model against PostgreSQL 17, MySQL 8.4 and SQLite
         run: |
           python3 -m pip install --quiet "psycopg[binary]" pymysql
           scripts/test-databases.sh
@@ -63,14 +63,33 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: JavaScript block against acorn
+        run: scripts/test-javascript.sh
       - name: Building blocks against Python, Java, Node, wc and ls
         run: scripts/test-blocks.sh
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: "8.3"
+          extensions: mysqli, pdo_mysql, pdo_pgsql, pdo_sqlite, sqlite3
+          coverage: none
+      - name: PHP blocks and guards against PHP 8.3
+        run: scripts/test-php.sh
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: latest
+          extensions: mysqli, pdo_mysql, pdo_pgsql, pdo_sqlite, sqlite3
+          coverage: none
+          tools: composer
+      - name: PHP blocks and guards against the latest PHP
+        run: scripts/test-php.sh
       - name: Demos
         run: scripts/test-demos.sh
       - name: Integration test (nonject as a dependency)
         run: scripts/test-consumer.sh
       - name: Integration test (Spring Boot app)
         run: scripts/test-spring.sh
+      - name: Integration test (Slim app)
+        run: scripts/test-slim.sh
       - name: Integration test (nonject by git URL, this commit)
         env:
           NONJECT_GIT_URL: ${{ github.event.pull_request.head.repo.clone_url || format('{0}/{1}', github.server_url, github.repository) }}

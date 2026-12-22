@@ -1,6 +1,6 @@
 ---
 name: verify-injection
-description: Prove with Lean and the nonject package that the text a program builds from strings is free of injection, or find a concrete attack. Covers SQL, `sh -c` command lines and HTML, and ad hoc formats read back by other code (lines for `wc -l`, `",".join` read with `split(",")`, CSV, log lines, a hand-written reader). Use when asked to check existing code for SQL injection, command injection, XSS or broken record formats, or when writing new code that builds such text, in any language (Java, TypeScript, Python, ...).
+description: Prove with Lean and the nonject package that the text a program builds from strings is free of injection, or find a concrete attack. Covers SQL, `sh -c` command lines and HTML, and ad hoc formats read back by other code (lines for `wc -l`, `",".join` read with `split(",")`, CSV, log lines, a hand-written reader). Use when asked to check existing code for SQL injection, command injection, XSS or broken record formats, or when writing new code that builds such text, in any language (Java, TypeScript, Python, PHP, ...).
 ---
 
 # Verify the text a program builds with nonject
@@ -23,7 +23,8 @@ written by you.
 ## 1. Find the sites and their consumers
 
 Find every place where text is built from values: `+`, `format`, f-strings,
-templates, `join`, `StringBuilder`. For each site note:
+templates, `join`, `StringBuilder`; in PHP `.`, `"...$x..."`, `sprintf`, `implode` and
+`<?= ... ?>`. For each site note:
 
 - the constant text, character for character, including spaces, quotes and
   newlines;
@@ -31,10 +32,10 @@ templates, `join`, `StringBuilder`. For each site note:
   function, a check, or nothing;
 - lists written with `join` or a loop, and whether the list can be empty;
 - **who reads the text**, the *consumer*:
-  - a target system: PostgreSQL, MySQL, a shell (`sh -c`, `os.system`,
+  - a target system: PostgreSQL, MySQL, SQLite, a shell (`sh -c`, `os.system`,
     `shell=True`, `child_process.exec`), a browser;
   - other code of this or another program: `split`, `splitlines`, `csv.reader`,
-    a loop over lines, `wc -l`, `xargs -0`, a hand-written parser;
+    `explode`, `fgetcsv`, a loop over lines, `wc -l`, `xargs -0`, a hand-written parser;
   - nobody visible: a file or a message for a third party.
 
 **Look for test code** that reads the output (round-trip tests, fixtures,
@@ -65,7 +66,7 @@ name = "Model"
 
 Run `lake update` once, then put the specifications in modules of `Model`.
 `tests/consumer/` in the nonject repository is a complete example for Python,
-Java and TypeScript code; `examples/lean/Demo/` and `Nonject/Examples/` have more.
+Java, TypeScript and PHP code; `examples/lean/Demo/` and `Nonject/Examples/` have more.
 
 ```lean
 import Nonject
@@ -86,14 +87,15 @@ Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
 
 | Consumer | Block |
 |---|---|
-| PostgreSQL, MySQL | `Blocks.Sql.postgres`, `Blocks.Sql.mysql` |
+| PostgreSQL, MySQL, SQLite | `Blocks.Sql.postgres`, `Blocks.Sql.mysql`, `Blocks.Sql.sqlite` |
 | `sh -c` command line (POSIX sh; dash and bash agree on it) | `Blocks.Sh.command` |
 | an HTML document or fragment (HTML5 tokenizer) | `Blocks.Html.document` |
-| JSON: Python `json.loads`, JavaScript `JSON.parse` | `Blocks.Json.document` |
+| JSON: Python `json.loads`, JavaScript `JSON.parse`, PHP `json_decode` | `Blocks.Json.document` |
 | a URL (a request URL; inside `href`/`src` as a nested site, see below) | `Blocks.Url.ref` |
 | a URL for a server that decodes the path before it splits it (`%2F` is `/`) | `Blocks.Url.refDecodedPath` |
 | a URL for a Java servlet container (Tomcat, Jetty: `;` starts path parameters) | `Blocks.Url.refPathParams` |
 | the value of `srcset` / `imagesrcset` (a nested site in HTML, see below) | `Blocks.Srcset.list` |
+| JavaScript in `<script>` or an event handler (a nested site in HTML, see below) | `Blocks.JavaScript.script` |
 | lines (`wc -l`, `while read -r`) | `Blocks.Coreutils.lines` |
 | NUL-terminated records (`find -print0`, `xargs -0`) | `Blocks.Coreutils.nulRecords` |
 | Python `s.split(c)`, `s.split()`, `s.splitlines()` | `Blocks.Py.split c`, `Blocks.Py.splitWs`, `Blocks.Py.splitlines` |
@@ -101,6 +103,9 @@ Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
 | Python `csv.reader` (default dialect) | `Blocks.Py.csvReader` |
 | Java `s.split(c)` (drops trailing empty fields) | `Blocks.Java.split c` |
 | Java `s.split(sep)`, several characters, no regex metacharacters | `Blocks.Java.splitOn sep` |
+| PHP `explode($sep, $s)`; with a limit `n` ≥ 1 | `Blocks.Php.explode sep`; `Blocks.Php.explodeLimit sep n` |
+| PHP `preg_split('/[,;]/', $s)`; `'/[\s,]+/'`; with `PREG_SPLIT_NO_EMPTY` | `Blocks.Php.pregSplitClass [',', ';']`; `Blocks.Php.pregSplitClass (Blocks.Php.spaces ++ [',']) (many := true)`; `Blocks.Php.pregSplitNoEmpty cs` |
+| PHP `fgetcsv`, `str_getcsv` with `escape: ''` | `Blocks.Php.fgetcsv sep`, `Blocks.Php.strGetcsv sep` |
 
 For a check `sep not in field` (or `!field.contains(sep)`) use the validator
 `Blocks.without sep`, with `Blocks.withoutNonEmpty sep` if the field must also be
@@ -134,6 +139,23 @@ the list; the list is then checked for the texts the URL's site can write):
 `["<img srcset=\"", .nest Blocks.Srcset.list.format [.nest Blocks.Url.ref.format
 ["/img/", .hole Blocks.Url.encodeURIComponent, ".png"] .raw, " 2x"]
 Blocks.Html.htmlEscape, "\">"]`.
+
+A value in a `<script>` element or an event handler is two layers. All of the element's
+content, or of the attribute's value, is a nested site of the JavaScript block, in a script
+written as it is (`.raw`), in an attribute with the HTML escaper:
+`["<script>", .nest Blocks.JavaScript.script.format ["var user = ", .hole
+(Blocks.Php.jsonEncode { hexTag := true }), ";"] .raw, "</script>"]` and
+`["<a onclick=\"", .nest Blocks.JavaScript.script.format ["show(", .hole
+Blocks.Json.jsStringify, ")"] Blocks.Html.htmlEscape, "\">"]`. Copy the whole script into the
+site. If it has something the block does not read (a regular expression, a division, a
+template string), report the site as not covered, or move the value: a small script that only
+assigns it, a `data-` attribute (`<div data-user="...">` with the JSON block as nested site
+and the HTML escaper as guard), or `<script type="application/json">` with
+`Blocks.Json.document` as nested site. HTML escaping alone is wrong in both places: a script
+is not unescaped, and an event handler is unescaped before the JavaScript is read. A plain
+JSON writer is wrong in a script: `<!--<script>` in a string moves the end of the script, and
+`JSON.stringify` and `json.dumps` also leave `</script>`; write `<` as `\u003C` (PHP:
+`JSON_HEX_TAG`).
 
 Which server reads a request URL decides the block: most read `%2F` as part of a
 segment (`Url.ref`); a backend behind a proxy that decodes the path, or a file
@@ -171,7 +193,9 @@ should do:
 Ready-made guards for common library functions:
 
 - SQL: `Blocks.Sql.quoteDoubling`, `Blocks.Sql.backslashEscape`,
-  `Blocks.Sql.mysqlRealEscapeString`, `Blocks.Sql.digits`;
+  `Blocks.Sql.mysqlRealEscapeString`, `Blocks.Sql.digits`, `Blocks.Sql.integer`
+  (`-?(0|[1-9][0-9]*)`, the text of an integer variable; the hole's value is the text
+  after the conversion);
 - shell: `Blocks.Sh.sqEscape` (inside `'...'`), `Blocks.Sh.dqEscape` (inside
   `"..."`), `Blocks.Sh.shlexQuote` (Python's `shlex.quote`), also
   `Blocks.Py.shlexQuote`;
@@ -194,6 +218,7 @@ Ready-made guards for common library functions:
   `Blocks.Url.javaUrlEncode` (`URLEncoder.encode(s, UTF_8)`),
   `Blocks.Url.springEncodePathSegment` (Spring's `UriUtils.encodePathSegment`, which
   leaves `;`);
+- PHP: see "PHP" below;
 - ad hoc: `Blocks.Coreutils.lsB` (`ls -b`), `Blocks.Py.csvField` and
   `Blocks.Py.csvOnlyField` (`csv.writer`).
 
@@ -202,6 +227,46 @@ safe. An escaper that replaces some characters instead of escaping them (OWASP
 writes a space for control characters) lists them in the table's `subst`
 (`{ entries := ..., subst := [(c, ' ')] }`); the proved site then reads the value
 back with these replacements.
+
+### PHP
+
+The guards are in `Blocks.Php` and named after what the function does. Look at the flags
+and at the oldest PHP version the project supports (`composer.json`):
+
+| The code | Guard |
+|---|---|
+| `htmlspecialchars($s)` since PHP 8.1; with `ENT_QUOTES`; Twig's `{{ }}` in HTML | `htmlspecialchars` |
+| `htmlspecialchars($s)` before PHP 8.1; with `ENT_COMPAT` | `htmlspecialcharsCompat` (`'` stays) |
+| with `ENT_NOQUOTES`; with `ENT_QUOTES` and `ENT_HTML5` | `htmlspecialcharsNoquotes`; `htmlspecialcharsHtml5` |
+| `htmlentities($s)` since PHP 8.1; with `ENT_QUOTES` | `htmlentities` |
+| `strip_tags($s)` | `stripTagsOutput`: no escaper, only the texts it can return |
+| `addslashes`, `mysqli_real_escape_string` (inside `'...'`) | `addslashes`, `mysqliRealEscapeString` |
+| `$pdo->quote($s)` (writes the quotes too) | `pdoQuoteMysql`; `pdoQuote` for PostgreSQL and SQLite, whose drivers cut the value off at a NUL: the program must reject it, otherwise `difftest` fails |
+| `SQLite3::escapeString`, `pg_escape_string` | `sqliteEscapeString` |
+| `(int) $x`, `intval($x)`, `sprintf('%d', $x)` | `int` (may be negative) |
+| `ctype_digit($s)` | `ctypeDigit` |
+| `escapeshellarg($s)` | `escapeshellarg`; since PHP 8.3.38 the adapter needs the `preg_replace` from its doc comment (an extra `''` that means nothing to `sh`) |
+| `escapeshellcmd($s)` | `escapeshellcmdUnquoted`; it never keeps a value in one argument, so it is a finding |
+| `json_encode($s)` for a string | `jsonEncode`, with the flags: `jsonEncode { unescapedUnicode := true, hexTag := true }` |
+| `json_encode($n)` for an integer | `jsonEncodeInt` |
+| `urlencode($s)`, a value of `http_build_query`; `rawurlencode($s)` | `urlencode`; `rawurlencode` |
+| a field of `fputcsv($f, $row, $sep, '"', '')` | `fputcsv sep` |
+
+- `json_encode` in a `<script>` needs `JSON_HEX_TAG`; in an event handler or a `data-`
+  attribute `htmlspecialchars` around it.
+- `json_encode($array)`: write the shape out as a site of the JSON block, with `.join` for a
+  list. An array whose shape the code does not fix is *not supported*.
+- `fputcsv` and `fgetcsv` without `escape: ''` are a finding: a field that ends in `\`
+  swallows the next one (`fputcsv` writes `["a\", "b"]` as `"a\",b`, and `fgetcsv` reads
+  one field). Report it, and model the site after the fix.
+- `htmlspecialchars` with `double_encode: false` is *not supported*: the value `&lt;` comes
+  back as `<`.
+- `preg_match('/^\d+$/', $s)` accepts `"1\n"`; `is_numeric` accepts `" 1"`, `"1 "` and
+  `"1e5"`. Neither is `ctypeDigit`: model what they accept, or fix the code with
+  `ctype_digit`, `(int)`, or `\z` in place of `$`.
+- In a template PHP drops one line break directly after `?>`: leave it out of the constant
+  text.
+- An adapter reads its lines with `fgets(STDIN)`; `examples/php/adapter.php` is one.
 
 Never write `sorry`, `admit`, `axiom` or `native_decide`: the checker rejects
 specifications that depend on them.
@@ -271,13 +336,20 @@ report the finding with that caveat.
 - `NOT PROVED`: with the reason, for example:
   - a hole in a code position: a SQL keyword or identifier (`ORDER BY <hole>`
     with a value that cannot break out is still not data), the command name in a
-    shell, a script, `style` or event handler in HTML, a URL attribute whose
+    shell, a name in a script, `style` in HTML, a value in a script or event handler
+    that is not in a nested site, a URL attribute whose
     scheme is not fixed by constant text before the hole (`href="` + value can
     be `javascript:`; `href="/users/` + value cannot, but then only the HTML is
     checked: model the whole URL with `.nest Blocks.Url.ref.format` to check the
     URL too). For a hole that chooses between names, write one fixed text per
     allowed name instead;
   - two holes in one token;
+  - an integer that may be negative, in SQL: it is proved after `=`, `<`, `>`, `+`, `*`,
+    `/`, `(`, `[`, `,` and `- `, where `-5` is one number. After a word (`LIMIT -5`), an
+    operand or directly after `-` (`--5` is a comment) the checker reports a
+    negative value as a counterexample; so does PostgreSQL's `-5::int`, which is `-(5::int)`. Fix the code: check
+    for a minimum of 0 (`LIMIT`), or write parentheses around the value
+    (`(` + n + `)::int`);
   - an empty list that cannot be told apart from a list with one empty item
     (`[]` and `[""]` give the same text): declare `nonEmpty` only if the code
     guarantees it, or fix the code;
@@ -337,6 +409,6 @@ content: report a shell argument that a program runs as code (`sh -c`, `eval`,
 Always state the trust base with the result: the model's translation of the
 code (tested, not proved); the compiled checker, unless the site has a
 kernel-checked theorem; the building blocks (tested in CI against
-PostgreSQL 17 and MySQL 8.4, dash and bash, html5lib, and the Python and Java
-runtimes, not against every version or browser); UTF-8 text; the driver for
+PostgreSQL 17, MySQL 8.4 and SQLite, dash and bash, html5lib, acorn, and the Python, Java
+and PHP runtimes, not against every version or browser); UTF-8 text; the driver for
 parameterised queries; every `opaque` token and `assumed` contract.

@@ -415,14 +415,15 @@ def Skel.firstClose {F : Format} : Skel F Hole → Option F.K
   | .fin (.close s _ _ _) => some (F.key s)
   | .fin (.toks _) => none
 
-/-- Whether the token each hole's value ends up in has no constant content. -/
+/-- Whether the token each hole's value ends up in has no constant content, other than the
+text that closes every token of its kind (`Format.closing`). -/
 def Skel.firstCloseBare {F : Format} : Skel F Hole → Option Bool
   | .ret => none
   | .toks _ k => Skel.firstCloseBare k
-  | .close _ _ pr po _ => some (pr.isEmpty && po.isEmpty)
+  | .close s _ pr po _ => some (pr.isEmpty && po.reverse == F.closing (F.key s))
   | .take _ _ => none
   | .rep _ b0 _ _ kE _ => Skel.firstCloseBare b0 <|> Skel.firstCloseBare kE
-  | .fin (.close _ _ pr po) => some (pr.isEmpty && po.isEmpty)
+  | .fin (.close s _ pr po) => some (pr.isEmpty && po.reverse == F.closing (F.key s))
   | .fin (.toks _) => none
 
 /-- The holes whose token has constant content besides the value. -/

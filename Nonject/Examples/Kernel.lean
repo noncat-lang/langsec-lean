@@ -4,6 +4,8 @@ import Nonject.Examples.HtmlSpecs
 import Nonject.Examples.JsonSpecs
 import Nonject.Examples.UrlSpecs
 import Nonject.Examples.AdHoc
+import Nonject.Examples.PhpSpecs
+import Nonject.Examples.JavaScriptSpecs
 
 /-!
 # Kernel-checked verdicts
@@ -34,6 +36,18 @@ theorem userLookupPostgres_sound : userLookupPostgres.Sound :=
 
 /-- SQL, MySQL: `mysql_real_escape_string` in a string literal, and a number of digits. -/
 theorem userLookupMysqlEscaped_sound : userLookupMysqlEscaped.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- SQL, PostgreSQL: integers after `=` and in a list, negative ones included. -/
+theorem orderByIdInt_sound : orderByIdInt.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- SQL, MySQL: the same. -/
+theorem orderByIdIntMysql_sound : orderByIdIntMysql.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- SQL, SQLite: `'` doubled in a string literal, and an integer. -/
+theorem userLookupSqlite_sound : userLookupSqlite.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
 
 /-- `sh -c`: `shlex.quote`. -/
@@ -97,6 +111,20 @@ theorem sortByColumn_insecure : ¬ sortByColumn.Sound :=
   SiteSpec.not_sound_of_refutes _
     (.str "a".toList .nil)
     (.str "1 OR 1=1".toList .nil)
+    (by decide +kernel)
+
+/-- SQL, SQLite: a backslash does not escape the quote. -/
+theorem userLookupSqliteBackslash_insecure : ¬ userLookupSqliteBackslash.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "x' OR 1=1 -- ".toList .nil)
+    (by decide +kernel)
+
+/-- SQL: a negative integer right after `-` starts a comment. -/
+theorem priceMinusInt_insecure : ¬ priceMinusInt.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "1".toList .nil)
+    (.str "-5".toList .nil)
     (by decide +kernel)
 
 /-- `sh -c`: an unquoted value. -/
@@ -169,6 +197,59 @@ theorem javaJoinChecked_insecure : ¬ AdHoc.javaJoinChecked.Sound :=
   SiteSpec.not_sound_of_refutes _
     (.rep (.icons (.str "a".toList .nil) (.icons (.str "a".toList .nil) .inil)) .nil)
     (.rep (.icons (.str "".toList .nil) (.icons (.str "".toList .nil) .inil)) .nil)
+    (by decide +kernel)
+
+/-- PHP: `htmlspecialchars` in `'...'`. -/
+theorem phpTitleAttribute_sound : Php.titleAttribute.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- PHP: `htmlspecialchars` with `ENT_COMPAT` in `'...'`. -/
+theorem phpTitleAttributeCompat_insecure : ¬ Php.titleAttributeCompat.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "' onmouseover='x".toList .nil)
+    (by decide +kernel)
+
+/-- PHP: rows of two fields, `fputcsv` read by `fgetcsv`, both with `escape: ''`. -/
+theorem phpCsvRow_sound : Php.csvRow.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- PHP: a row of one empty field is an empty line, read as `[null]`. -/
+theorem phpCsvOneField_insecure : ¬ Php.csvOneField.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.rep (.icons (.str "a".toList .nil) .inil) .nil)
+    (.rep (.icons (.str "".toList .nil) .inil) .nil)
+    (by decide +kernel)
+
+/-- PHP: `explode("=", $line, 2)`, a key without `=`. -/
+theorem phpKeyValue_sound : Php.keyValue.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- PHP: `preg_split('/[,;]/', $s)`. -/
+theorem phpTagList_sound : Php.tagList.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- JavaScript in `<script>`: integers as arguments. -/
+theorem scriptId_sound : JavaScript.scriptId.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- JavaScript in `onclick`: `json_encode`, then `htmlspecialchars`. -/
+theorem onclickJsonEncode_sound : JavaScript.onclickJsonEncode.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
+/-- JavaScript in `<script>`: `json_encode` leaves `<!--`. -/
+theorem scriptJsonEncode_insecure : ¬ JavaScript.scriptJsonEncode.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "var user = \"a\";".toList .nil)
+    (.str "var user = \"<!--<script>\";".toList .nil)
+    (by decide +kernel)
+
+/-- JavaScript in `onclick`: `htmlspecialchars` alone (the inner site). -/
+theorem onclickHtmlEscape_insecure :
+    ∃ t, JavaScript.onclickHtmlEscape.innerPath? [0] = some t ∧ ¬ t.Sound :=
+  SiteSpec.not_sound_at _ [0]
+    (.str "a".toList .nil)
+    (.str "');alert(1);//".toList .nil)
     (by decide +kernel)
 
 end Nonject.Examples.Kernel

@@ -216,4 +216,36 @@ set_option maxRecDepth 100000 in
 def command : Desc :=
   { commandBuilt with states := states_of% commandBuilt, init := init_of% commandBuilt }
 
+/-! ## Empty quotes inside a word -/
+
+open Nonject.Core
+
+/-- Whether `''` leads from the state `q` back to it and adds nothing. -/
+def quotesBack (q : Nat) : Bool :=
+  match command.act q '\'' with
+  | .go [] .drop p => decide (command.act p '\'' = .go [] .drop q)
+  | _ => false
+
+theorem quotesBack_of_name : ∀ q < command.states.size,
+    (command.st q).name = "in '...'" ∨ (command.st q).name = "in a word" → quotesBack q = true := by
+  decide +kernel
+
+/-- **`''` inside a word means nothing**: in `'...'` it closes and opens the quotes, and
+between unquoted characters it is an empty piece of the word. -/
+theorem run_quotes {s : command.lexer.State}
+    (h : (command.st s.mode.q).name = "in '...'" ∨ (command.st s.mode.q).name = "in a word") :
+    Lexer.run command.lexer s ['\'', '\''] = .ok s := by
+  obtain ⟨toks, q, acc, buf, stk⟩ := s
+  have hq : q < command.states.size := by
+    refine Decidable.byContradiction fun hn => ?_
+    simp [Desc.st, Array.getElem?_eq_none (Nat.le_of_not_lt hn), Desc.dead] at h
+  have hb := quotesBack_of_name q hq h
+  unfold quotesBack at hb
+  split at hb
+  next p hp =>
+    have hp2 := of_decide_eq_true hb
+    simp [Lexer.run, Desc.lexer, Desc.step, Desc.step1, Desc.exec, Desc.goTo, Desc.outStep, hp, hp2]
+    rfl
+  next => cases hb
+
 end Nonject.Fmt.Blocks.Sh

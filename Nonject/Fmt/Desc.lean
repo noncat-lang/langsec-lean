@@ -243,6 +243,9 @@ structure Desc where
   /-- Token kinds whose content is read as another language: the kind, the language,
   and whether it is code (see `Format.nested`). -/
   nested : List (String × String × Bool) := []
+  /-- Token kinds whose content ends with a constant text of the delimiter: the kind and
+  the text (see `Format.closing`). `normalize` takes it off. -/
+  closing : List (String × String) := []
   /-- Token kinds that are code of the language itself (see `Format.code`). -/
   code : List String := []
   /-- Decoders of escape sequences, for `Out.flush`: the buffered characters in order,
@@ -1030,6 +1033,7 @@ def format : Format where
   nested k := k.bind fun kind => (D.nested.find? (·.1 == kind)).map (·.2)
   code k := k.any D.code.contains
   nestOnly s := (D.st s.1).nestOnly
+  closing k := ((k.bind fun kind => D.closing.find? (·.1 == kind)).map (·.2.toList)).getD []
 
 /-! ## Texts that cover the description (for tests; not trusted) -/
 

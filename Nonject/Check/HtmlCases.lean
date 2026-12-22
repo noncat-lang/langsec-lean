@@ -51,6 +51,7 @@ partial def toJson : List Tok → List Json → Option (List Json)
       toJson rest'' (Json.arr #["start", str n, Json.arr attrJ.toArray, Json.bool !sc.isEmpty] :: out)
     | _ => none
   | ⟨"endTag", n⟩ :: rest, out => toJson rest (Json.arr #["end", str n] :: out)
+  | ⟨"script", s⟩ :: rest, out => toJson rest (Json.arr #["script", str s] :: out)
   | ⟨"comment", _⟩ :: rest, out => toJson rest (Json.arr #["comment"] :: out)
   | ⟨"doctype", _⟩ :: rest, out => toJson rest (Json.arr #["doctype"] :: out)
   | _ :: _, _ => none
@@ -62,7 +63,7 @@ def mkCase (text : List Char) : Json :=
   let e : Json :=
     match Core.Lexer.lexList Fmt.Blocks.Html.document.lexer text with
     | .ok toks =>
-      match toJson toks [] with
+      match toJson (Fmt.Blocks.Html.document.normalize toks) [] with
       | some js => Json.arr (dropEmpty js).toArray
       | none => "reject"
     | .error _ => "reject"
@@ -71,7 +72,7 @@ def mkCase (text : List Char) : Json :=
 def fragments : List String :=
   ["<p>", "</p>", "<a href=\"/x\">", "</a>", "<br/>", "<br>", "<!-- c -->", "<!---->", "&amp;",
    "&lt;", "&gt;", "&quot;", "&#39;", "&#x27;", "&nbsp;", "<b title='t'>", "<i title=\"t\">",
-   "<img alt=x>", "<input disabled>", "<script>", "</script>", "<style>", "</style>",
+   "<img alt=x>", "<input disabled>", "<script>", "</script>", "<script>if (a<b) f('", "</scr", "</", "<style>", "</style>",
    "<title>", "</title>", "<textarea>", "</textarea>", "<!DOCTYPE html>", "<div id = \"d\">",
    "</div>", "<", ">", "&", "\"", "'", "=", "/", "-", "!", "<!--", "-->", "<a ", " ", "\n",
    "<P CLASS=\"X\">", "</SCRIPT>", "</scriptx>", "<a b='", "' c=\"", "\">"]
