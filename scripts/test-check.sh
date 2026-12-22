@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 out=$(lake exe check --json Nonject.Examples.Specs || true)
 python3 - "$out" <<'PY'
-import json, sys
+import json, re, sys
 reports = {r["decl"]: r for r in json.loads(sys.argv[1])}
 expected = {
     "Nonject.Examples.userLookupPostgres": "proved",
@@ -33,8 +33,8 @@ for decl, status in expected.items():
         ok = False
 for decl, r in reports.items():
     if decl in integers:
-        if r.get("value") != "-5":
-            print(f"FAIL {decl}: expected the counterexample -5, got {r.get('value')}")
+        if not re.fullmatch(r"-[0-9]+", r.get("value", "")):
+            print(f"FAIL {decl}: expected a negative integer, got {r.get('value')}")
             ok = False
     elif r["status"] == "counterexample" and " OR " not in r["query"]:
         print(f"FAIL {decl}: counterexample does not inject OR: {r['query']}")

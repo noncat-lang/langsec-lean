@@ -282,8 +282,8 @@ report the finding with that caveat.
   - two holes in one token;
   - an integer that may be negative, in SQL: it is proved after `=`, `<`, `>`, `+`, `*`,
     `/`, `(`, `[`, `,` and `- `, where `-5` is one number. After a word (`LIMIT -5`), an
-    operand or directly after `-` (`--5` is a comment) the checker reports `-5` as a
-    counterexample; so does PostgreSQL's `-5::int`, which is `-(5::int)`. Fix the code: check
+    operand or directly after `-` (`--5` is a comment) the checker reports a
+    negative value as a counterexample; so does PostgreSQL's `-5::int`, which is `-(5::int)`. Fix the code: check
     for a minimum of 0 (`LIMIT`), or write parentheses around the value
     (`(` + n + `)::int`);
   - an empty list that cannot be told apart from a list with one empty item
