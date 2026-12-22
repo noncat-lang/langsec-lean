@@ -187,6 +187,30 @@ def pyCsvRows : SiteSpec where
   parts := [.terminated "\r\n" [.hole Py.csvField, ",", .join "," [.hole Py.csvField]
     (nonEmpty := true)]]
 
+/-- `csv.writer`, for fields without line breaks. -/
+def csvFieldOneLine : Guard := .branches [
+  { cond := .star (.cls (.noneOf [',', '"', '\r', '\n'])) },
+  { cond := .star (.cls (.noneOf ['\r', '\n'])),
+    pre := ['"'], codec := .table ⟨[('"', ['"', '"'])], []⟩, post := ['"'] } ]
+
+/-- An audit log with one CSV record per line, read line by line and then with
+`csv.reader`: `csv.writer(log, lineterminator="\n").writerow([user, comment, "login"])`,
+after a check that `user` and `comment` hold no line break. Nothing escapes the record
+for the line, so the line is safe only because no record holds a line break: the outer
+layer sees what the CSV guards can write (`Guard.outRegex`). -/
+def csvLog : SiteSpec where
+  name := "python: a CSV record as a log line"
+  fmt := Coreutils.lines.format
+  parts := [.nest Py.csvReader.format
+    [.hole csvFieldOneLine, ",", .hole csvFieldOneLine, ",login"] .raw, "\n"]
+
+/-- The same without the check: a quoted field may hold a line break. -/
+def csvLogUnchecked : SiteSpec where
+  name := "python: a CSV record as a log line, line breaks allowed"
+  fmt := Coreutils.lines.format
+  parts := [.nest Py.csvReader.format
+    [.hole Py.csvField, ",", .hole Py.csvField, ",login"] .raw, "\n"]
+
 /-- A row of one field, with the writer's special case for the empty field. -/
 def pyCsvOneField : SiteSpec where
   name := "python: csv.writer / csv.reader, one field"

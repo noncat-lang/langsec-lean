@@ -86,6 +86,12 @@ expect_run 1 "MISMATCH" --superset $spec 1 -- python3 tests/difftest/digits_isdi
 expect_run 1 "MISMATCH" --superset $spec 0 -- python3 tests/difftest/quote_doubling_first_only.py
 
 # An encoder that drops characters.
+# A record written as it is into a log line, and the check the program must make.
+expect_run 0 ", 0 mismatches" --site Nonject.Examples.AdHoc Nonject.Examples.AdHoc.csvLog -- \
+  python3 tests/difftest/csv_log.py
+expect_run 1 "MISMATCH" --site Nonject.Examples.AdHoc Nonject.Examples.AdHoc.csvLogUnchecked -- \
+  python3 tests/difftest/csv_log.py
+
 download="Nonject.Examples.AdHoc Nonject.Examples.AdHoc.downloadDropControls 0"
 expect_run 0 ", 0 mismatches" $download -- python3 tests/difftest/drop_controls.py
 expect_run 1 "MISMATCH" $download -- python3 tests/difftest/drop_controls.py keep-tab

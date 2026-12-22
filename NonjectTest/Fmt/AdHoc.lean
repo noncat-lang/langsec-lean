@@ -163,6 +163,36 @@ def noComma : Guard := .regex (.star (.cls (.noneOf [','])))
 #guard status (nested (.replace [("\r\n", "\n")] (.table dataLines)) noComma) == "not-proved"
 #guard status (nested (.table dataLines) (.replace [("\r\n", "\n")] noComma)) == "proved"
 
+-- A CSV record as a log line: the outer layer sees what the CSV guards can write.
+#guard status csvLog == "proved"
+#guard status csvLogUnchecked == "counterexample"
+#guard csvFieldOneLine.outRegex.accepts "a b".toList
+#guard csvFieldOneLine.outRegex.accepts "\"a,\"\"b\"".toList
+#guard !csvFieldOneLine.outRegex.accepts "\"a\"b\"".toList
+#guard !csvFieldOneLine.outRegex.accepts "\"a\nb\"".toList
+
+-- The image of a condition, by codec.
+section
+open Nonject.Core
+def img (k : Codec) (re : String) (w : String) : Bool :=
+  match Regex.parse re with
+  | .ok r => (k.outRegex r).accepts w.toList
+  | .error _ => false
+def tab : Codec := .table (.ofStrings [('"', "\"\""), ('a', "xy")])
+#guard img tab "[^b]*" "\"\"xyc" && !img tab "[^b]*" "a" && !img tab "[^b]*" "b" && !img tab "[^b]*" "\""
+#guard img tab "[ab]c" "xyc" && img tab "[ab]c" "bc" && !img tab "[ab]c" "ac" && !img tab "[ab]c" "c"
+#guard img tab "a{2}|b" "xyxy" && img tab "a{2}|b" "b" && !img tab "a{2}|b" "xy"
+-- Two tables, one after the other: `a` as `xy`, then `x` as `&x;`.
+def twice : Codec := .comp tab (.ofStrings [('x', "&x;")])
+#guard img twice "[^b]" "&x;y" && img twice "[^b]" "&x;" && !img twice "[^b]" "xy" && !img twice "[^b]" "x"
+-- Escapes: whole ones, one or more for one character, also in a repetition.
+def js : Codec := .uescape (.ofStrings [('"', "\\\""), ('\\', "\\\\")])
+#guard img js "[^b]" "\\u00e9" && img js "[^b]" "\\ud83d\\ude00" && !img js "[^b]" "" && !img js "[^b]" "é"
+#guard img js "[^b]*" "a\\u00e9\\\"" && !img js "[^b]*" "\"" && !img js "[^b]*" "b" && !img js "[^b]*" "\\u00"
+-- Seen through a layer that reads every character back as itself.
+#guard img (.after tab .id) "[^b]*" "\"\"xy" && !img (.after tab .id) "[^b]*" "a"
+end
+
 -- No visible consumer.
 #guard status reportLine == "counterexample"
 #guard reportLine.hints.length == 2

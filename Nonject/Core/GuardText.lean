@@ -6,11 +6,10 @@ import Nonject.Core.RegexLang
 
 `Guard.outRegex g` matches every text `g` writes for a value it lets through
 (`Guard.outRegex_accepts`): the branch's prefix and suffix around what its codec writes.
-A codec without replacements (a validator) writes the value, which the branch's
-condition matches; a table writes characters without an entry and replacements, a codec
-with escapes (`Codec.esc`: URL encoders, `json.dumps` with `ensure_ascii`) its keys'
-replacements, escapes and ASCII characters without an entry (`Codec.piece`). For any other
-codec the expression matches every text.
+What the codec writes is the image of the branch's condition (`Codec.image`): the
+condition, with each class replaced by what the codec writes for its characters. For
+`[^\r\n]*` and a table that doubles `"` that is `([^\r\n"]|"")*`. A validator writes the
+value itself, so its image is the condition.
 
 For the outer layer of a nested site with no guard of its own (`Part.nest ... .raw`):
 the outer layer then sees only texts the inner site can write (`Tmpl.textRegex`).
@@ -138,84 +137,213 @@ theorem unit_pctByte (b : Nat) : (unit .pct).accepts (pctByte b) = true := by
   refine Regex.accepts_seq_of (u := ['%']) _ (accepts_chr _) ?_
   exact accepts_hex_cons (hexDigitUpper_mem' _) (accepts_hex_cons (hexDigitUpper_mem' _) rfl)
 
-/-- The escape of a character, before a text that matches. -/
-theorem text_accepts (e : Esc) (c : Char) {a : Regex} {w : List Char}
-    (ha : ∀ {u}, (unit e).accepts u = true → a.accepts u = true)
-    (hw : (Regex.star a).accepts w = true) : (Regex.star a).accepts (e.text c ++ w) = true := by
+/-- The escape of a character is one or more units. -/
+theorem text_accepts (e : Esc) (c : Char) : (Regex.plus (unit e)).accepts (e.text c) = true := by
   cases e with
   | u =>
-    simp only [Esc.text, uEscape]
+    simp only [Esc.text, uEscape, Regex.plus]
     split
-    · exact Regex.accepts_star_append (ha (unit_uEsc4 _)) hw
-    · rw [List.append_assoc]
-      exact Regex.accepts_star_append (ha (unit_uEsc4 _))
-        (Regex.accepts_star_append (ha (unit_uEsc4 _)) hw)
+    · rw [← List.append_nil (uEsc4 _)]
+      exact Regex.accepts_seq_of _ (unit_uEsc4 _) rfl
+    · refine Regex.accepts_seq_of _ (unit_uEsc4 _) ?_
+      rw [← List.append_nil (uEsc4 _)]
+      exact Regex.accepts_star_append (unit_uEsc4 _) rfl
   | pct =>
-    simp only [Esc.text, pctEscape]
-    exact Regex.accepts_star_flatMap hw fun b _ => ha (unit_pctByte b)
-
-/-- What the codec writes for one character, or a part of it: an expression whose
-repetitions match every text it writes. For a table: a character without an entry, or a
-replacement; with escapes: an ASCII character without an entry, a replacement, or an
-escape. -/
-def piece : Codec → Option Regex
-  | .table t => some (.alt (.cls (.noneOf (t.entries.map (·.1)))) (Regex.oneOfTexts (t.entries.map (·.2))))
-  | .esc e t => some (.alt (.cls (.oneOf (asciiChars.filter fun c => (lookupEntry t.entries c).isNone)))
-      (.alt (unit e) (Regex.oneOfTexts (t.entries.map (·.2)))))
-  | _ => none
-
-theorem piece_apply : ∀ {k : Codec} {a : Regex}, k.piece = some a → ∀ (c : Char) {w : List Char},
-    (Regex.star a).accepts w = true → (Regex.star a).accepts (k.apply c ++ w) = true
-  | .table t, a, h, c, w, hw => by
-    simp only [piece, Option.some.injEq] at h
-    subst h
-    simp only [apply, Table.apply]
-    cases hr : lookupEntry t.entries c with
-    | some r =>
-      exact Regex.accepts_star_append (Regex.accepts_alt_right _
-        (Regex.oneOfTexts_accepts (List.mem_map.mpr ⟨(c, r), lookupEntry_mem hr, rfl⟩))) hw
-    | none =>
-      refine Regex.accepts_star_append (u := [c]) (Regex.accepts_alt_left _ (Regex.accepts_cls ?_)) hw
-      simp only [CClass.test, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not]
-      exact lookupEntry_none hr
-  | .esc e t, a, h, c, w, hw => by
-    simp only [piece, Option.some.injEq] at h
-    subst h
-    simp only [apply]
-    split
-    · rename_i r hr
-      exact Regex.accepts_star_append (Regex.accepts_alt_right _ (Regex.accepts_alt_right _
-        (Regex.oneOfTexts_accepts (List.mem_map.mpr ⟨(c, r), lookupEntry_mem hr, rfl⟩)))) hw
-    · rename_i hr
+    simp only [Esc.text, pctEscape, Regex.plus]
+    have hne : utf8Bytes c.toNat ≠ [] := by
+      unfold utf8Bytes
       split
-      · exact text_accepts e c (fun hu => Regex.accepts_alt_right _ (Regex.accepts_alt_left _ hu)) hw
-      · rename_i hlo
-        refine Regex.accepts_star_append (u := [c]) (Regex.accepts_alt_left _ (Regex.accepts_cls ?_)) hw
-        simp only [CClass.test, List.contains_iff_mem]
-        exact List.mem_filter.mpr ⟨mem_asciiChars (by omega), by simp [hr]⟩
-  | .comp .., _, h, _, _, _ => by simp [piece] at h
-  | .after .., _, h, _, _, _ => by simp [piece] at h
-where
-  lookupEntry_none : ∀ {es : List (Char × List Char)} {c : Char}, lookupEntry es c = none →
-      c ∉ es.map (·.1)
-    | [], _, _ => by simp
-    | (k, r) :: es, c, h => by
-      simp only [lookupEntry] at h
-      split at h
-      · contradiction
-      · rename_i hk
-        simp only [List.map_cons, List.mem_cons, not_or]
-        exact ⟨fun h => hk h.symm, lookupEntry_none h⟩
+      · simp
+      · split
+        · simp
+        · split <;> simp
+    cases hb : utf8Bytes c.toNat with
+    | nil => exact absurd hb hne
+    | cons b bs =>
+      rw [List.flatMap_cons]
+      refine Regex.accepts_seq_of _ (unit_pctByte b) ?_
+      rw [← List.append_nil (bs.flatMap pctByte)]
+      exact Regex.accepts_star_flatMap rfl fun b _ => unit_pctByte b
+
+/-- What the codec writes for those of its keys that `p` holds for. For a table read off
+its entries (looking each key up is slow for the long tables of HTML). -/
+def keyTexts (k : Codec) (p : Char → Bool) : List (List Char) :=
+  match k with
+  | .table t | .esc _ t =>
+    (t.entries.filter (p ·.1)).map (·.2) ++ ((t.subst.map (·.1)).filter p).map k.apply
+  | _ => (k.keys.filter p).map k.apply
+
+theorem lookupEntry_of_mem_keys : ∀ {es : List (Char × List Char)} {c : Char}, c ∈ es.map (·.1) →
+    ∃ r, lookupEntry es c = some r
+  | (k, r) :: es, c, h => by
+    simp only [lookupEntry]
+    split
+    · exact ⟨r, rfl⟩
+    · rename_i hk
+      simp only [List.map_cons, List.mem_cons] at h
+      exact lookupEntry_of_mem_keys (h.resolve_left fun h => hk h.symm)
+
+theorem mem_entryTexts {es : List (Char × List Char)} {p : Char → Bool} {c : Char} {r : List Char}
+    (h : lookupEntry es c = some r) (hp : p c = true) : r ∈ (es.filter (p ·.1)).map (·.2) :=
+  List.mem_map.mpr ⟨(c, r), List.mem_filter.mpr ⟨lookupEntry_mem h, hp⟩, rfl⟩
+
+theorem mem_keyTexts {k : Codec} {p : Char → Bool} {c : Char} (hc : c ∈ k.keys) (hp : p c = true) :
+    k.apply c ∈ k.keyTexts p := by
+  cases k with
+  | table t =>
+    simp only [keys, List.mem_append] at hc
+    refine List.mem_append.mpr (hc.imp (fun hc => ?_) fun hc => ?_)
+    · obtain ⟨r, hr⟩ := lookupEntry_of_mem_keys hc
+      simpa [apply, Table.apply, hr] using mem_entryTexts hr hp
+    · exact List.mem_map.mpr ⟨c, List.mem_filter.mpr ⟨hc, hp⟩, rfl⟩
+  | esc e t =>
+    simp only [keys, List.mem_append] at hc
+    refine List.mem_append.mpr (hc.imp (fun hc => ?_) fun hc => ?_)
+    · obtain ⟨r, hr⟩ := lookupEntry_of_mem_keys hc
+      simpa [apply, hr] using mem_entryTexts hr hp
+    · exact List.mem_map.mpr ⟨c, List.mem_filter.mpr ⟨hc, hp⟩, rfl⟩
+  | comp | after => exact List.mem_map.mpr ⟨c, List.mem_filter.mpr ⟨hc, hp⟩, rfl⟩
+
+/-- What the codec writes for one character of a class. For listed characters: their
+texts. For all but some: the characters that are not keys, written as themselves, the
+texts of the keys, and with an escape outside ASCII (`escOf`) the escapes. For a codec
+that may write other characters in an unknown way: every text. `x` is the expression for
+an escape. -/
+def classWith (x : Esc → Regex) (k : Codec) : CClass → Regex
+  | .oneOf cs => Regex.oneOfTexts (cs.map k.apply)
+  | .noneOf cs =>
+    let texts := Regex.oneOfTexts (k.keyTexts fun c => !cs.contains c)
+    if k.hi then
+      match k.escOf with
+      | some e => .mkAlt (.cls (.oneOf (asciiChars.filter fun c => !(cs ++ k.keys).contains c)))
+          (.alt (x e) texts)
+      | none => .all
+    else .mkAlt (.cls (.noneOf (cs ++ k.keys))) texts
+
+/-- What the codec writes for one character of a class. -/
+def classImage (k : Codec) (cl : CClass) : Regex := k.classWith (fun e => .plus (unit e)) cl
+
+theorem classImage_accepts (k : Codec) : ∀ {cl : CClass} {c : Char}, cl.test c = true →
+    (k.classImage cl).accepts (k.apply c) = true
+  | .oneOf cs, c, h => by
+    simp only [CClass.test, List.contains_iff_mem] at h
+    exact Regex.oneOfTexts_accepts (List.mem_map.mpr ⟨c, h, rfl⟩)
+  | .noneOf cs, c, h => by
+    simp only [CClass.test] at h
+    have hcs : c ∉ cs := by simpa using h
+    simp only [classImage, classWith]
+    by_cases hc : c ∈ k.keys
+    · have := Regex.oneOfTexts_accepts (mem_keyTexts (p := fun c => !cs.contains c) hc h)
+      split
+      · split
+        · rw [Regex.accepts_mkAlt, Regex.accepts_alt_right _ this, Bool.or_true]
+        · exact Regex.accepts_all _
+      · rw [Regex.accepts_mkAlt, this, Bool.or_true]
+    · have hn : c ∉ cs ++ k.keys := by simp [hcs, hc]
+      split
+      · split
+        · rename_i e he
+          rw [Regex.accepts_mkAlt]
+          by_cases hlo : c.toNat < 0x80
+          · rw [(uniform k hc (.inr hlo)).1, Regex.accepts_cls, Bool.true_or]
+            simp only [CClass.test, List.contains_iff_mem]
+            exact List.mem_filter.mpr ⟨mem_asciiChars hlo, by simpa using hn⟩
+          · rw [(escOf_spec he hc (by omega)).1, Regex.accepts_alt_left _ (text_accepts e c),
+              Bool.or_true]
+        · exact Regex.accepts_all _
+      · rename_i hhi
+        rw [(uniform k hc (.inl (by simpa using hhi))).1, Regex.accepts_mkAlt, Regex.accepts_cls,
+          Bool.true_or]
+        simpa [CClass.test] using hn
+
+/-- In a repetition one unit of an escape is enough: the repetition matches the others.
+The expression has far fewer derivatives than with `plus`. -/
+theorem star_classImage (k : Codec) {cl : CClass} {w : List Char}
+    (h : (Regex.star (k.classImage cl)).accepts w = true) :
+    (Regex.star (k.classWith unit cl)).accepts w = true := by
+  refine Regex.accepts_star_of (fun u hu => ?_) h
+  cases cl with
+  | oneOf cs => exact Regex.accepts_star_one hu
+  | noneOf cs =>
+    simp only [classImage, classWith] at hu ⊢
+    split at hu
+    · split at hu
+      · rename_i hhi _ e he
+        simp only [hhi, ite_true]
+        rw [Regex.accepts_mkAlt, Regex.accepts_alt, Bool.or_eq_true, Bool.or_eq_true] at hu
+        rcases hu with hu | hu | hu
+        · exact Regex.accepts_star_one (by rw [Regex.accepts_mkAlt, hu, Bool.true_or])
+        · obtain ⟨x, y, rfl, hx, hy⟩ := Regex.accepts_seq_split hu
+          have one : ∀ (a b : Regex) (u : List Char), (unit e).accepts u = true →
+              (Regex.star (.mkAlt a (.alt (unit e) b))).accepts u = true :=
+            fun a b u hu => Regex.accepts_star_one (by
+              rw [Regex.accepts_mkAlt, Regex.accepts_alt_left _ hu, Bool.or_true])
+          exact Regex.accepts_star_star (one _ _ x hx) (Regex.accepts_star_of (one _ _) hy)
+        · exact Regex.accepts_star_one (by
+            rw [Regex.accepts_mkAlt, Regex.accepts_alt_right _ hu, Bool.or_true])
+      · rename_i hhi _ he
+        simp only [hhi, ite_true]
+        exact Regex.accepts_star_one hu
+    · rename_i hhi
+      simp only [hhi]
+      exact Regex.accepts_star_one hu
+
+/-- A repetition of `a`; of every text: every text. -/
+def starOf (a : Regex) : Regex := if a = .all then .all else .star a
+
+theorem starOf_accepts {a : Regex} {w : List Char} (h : (Regex.star a).accepts w = true) :
+    (starOf a).accepts w = true := by
+  unfold starOf
+  split
+  · exact Regex.accepts_all _
+  · exact h
+
+/-- The texts the codec writes for the texts the expression matches. -/
+def image (k : Codec) : Regex → Regex
+  | .empty => .empty
+  | .eps => .eps
+  | .cls cl => k.classImage cl
+  | .seq a b => .seq (k.image a) (k.image b)
+  | .alt a b => .alt (k.image a) (k.image b)
+  | .star (.cls cl) => starOf (k.classWith unit cl)
+  | .star a => starOf (k.image a)
+
+theorem encode_append (k : Codec) (u v : List Char) : k.encode (u ++ v) = k.encode u ++ k.encode v :=
+  List.flatMap_append
+
+/-- **The codec writes what the image matches**, for every value the expression matches. -/
+theorem image_accepts (k : Codec) : ∀ {r : Regex} {v : List Char}, r.accepts v = true →
+    (k.image r).accepts (k.encode v) = true
+  | .empty, v, h => by simp [Regex.accepts_empty] at h
+  | .eps, [], _ => rfl
+  | .eps, c :: v, h => by simp [Regex.accepts_cons, Regex.deriv, Regex.accepts_empty] at h
+  | .cls cl, v, h => by
+    obtain ⟨c, rfl, hc⟩ := Regex.accepts_cls_split h
+    simpa [encode, image] using k.classImage_accepts hc
+  | .seq a b, v, h => by
+    obtain ⟨u, w, rfl, hu, hw⟩ := Regex.accepts_seq_split h
+    rw [encode_append]
+    exact Regex.accepts_seq_of _ (image_accepts k hu) (image_accepts k hw)
+  | .alt a b, v, h => by
+    rw [Regex.accepts_alt, Bool.or_eq_true] at h
+    exact h.elim (fun h => Regex.accepts_alt_left _ (image_accepts k h))
+      fun h => Regex.accepts_alt_right _ (image_accepts k h)
+  | .star a, v, h => by
+    have : (Regex.star (k.image a)).accepts (k.encode v) = true := by
+      refine Regex.accepts_star_induction (p := fun v => (Regex.star _).accepts (k.encode v) = true)
+        rfl (fun u w hu hw => ?_) h
+      rw [encode_append]
+      exact Regex.accepts_star_append (image_accepts k hu) hw
+    cases a with
+    | cls cl => exact starOf_accepts (k.star_classImage this)
+    | _ => exact starOf_accepts this
 
 theorem encode_id (v : List Char) : Codec.id.encode v = v := by
   simp [encode, id, apply, Table.apply, lookupEntry]
 
 /-- An expression for the texts the codec writes for values that `cond` matches. -/
 def outRegex (k : Codec) (cond : Regex) : Regex :=
-  if k = .id then cond else
-  match k.piece with
-  | some a => .star a
-  | none => Regex.all
+  if k = .id then cond else k.image cond
 
 theorem outRegex_accepts (k : Codec) {cond : Regex} {v : List Char} (hv : cond.accepts v = true) :
     (k.outRegex cond).accepts (k.encode v) = true := by
@@ -224,15 +352,7 @@ theorem outRegex_accepts (k : Codec) {cond : Regex} {v : List Char} (hv : cond.a
   · subst_vars
     rw [encode_id]
     exact hv
-  · split
-    · rename_i a ha
-      clear hv
-      induction v with
-      | nil => rfl
-      | cons c v ih =>
-        simp only [encode, List.flatMap_cons]
-        exact piece_apply ha c ih
-    · exact Regex.accepts_all _
+  · exact k.image_accepts hv
 
 end Codec
 
