@@ -74,10 +74,10 @@ def apply : Codec → Char → List Char
 
 /-- What the lexer is meant to read back for `c`. -/
 def read : Codec → Char → List Char
-  | .table t, c => [t.readAs c]
+  | .table t, c => t.readAs c
   | .comp i o, c => o.normalize (i.apply c)
   | .after k o, c => (k.read c).flatMap o.read
-  | .esc _ t, c => [t.readAs c]
+  | .esc _ t, c => t.readAs c
 end
 
 /-- The characters that are not written and read back as themselves. -/

@@ -86,7 +86,7 @@ def cronNestedRaw : SiteSpec where
 /-- A log line whose message is a CSV record; the logger replaces a newline by a space
 (lossy). The inner site sees the record with that replacement. -/
 def logLine : Guard :=
-  .branches [{ codec := .table ⟨[('\n', [' '])], [('\n', ' ')]⟩ }]
+  .branches [{ codec := .table ⟨[('\n', [' '])], [('\n', [' '])]⟩ }]
 
 private def noComma : Guard := .regex (.plus (.cls (.noneOf [','])))
 

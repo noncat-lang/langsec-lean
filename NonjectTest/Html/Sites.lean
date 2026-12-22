@@ -69,8 +69,8 @@ def site (pre : String) (g : Core.Guard lang) (post : String) : Html.SiteSpec :=
 #guard cxValue (site "<p>" (.table { owaspForHtml with subst := [] }) "</p>") == some "\x01"
 -- A `subst` entry must say what the output is read back as: `"` written as a space is not
 -- read back as `'`.
-#guard status (site "<a title=\"" (.table { entries := [('"', [' ']), ('&', "&amp;".toList), ('<', "&lt;".toList)], subst := [('"', '\'')] }) "\">") == "counterexample"
-#guard status (site "<a title=\"" (.table { entries := [('"', [' ']), ('&', "&amp;".toList), ('<', "&lt;".toList)], subst := [('"', ' ')] }) "\">") == "proved"
+#guard status (site "<a title=\"" (.table { entries := [('"', [' ']), ('&', "&amp;".toList), ('<', "&lt;".toList)], subst := [('"', ['\''])] }) "\">") == "counterexample"
+#guard status (site "<a title=\"" (.table { entries := [('"', [' ']), ('&', "&amp;".toList), ('<', "&lt;".toList)], subst := [('"', [' '])] }) "\">") == "proved"
 -- `verdict_sound` reads the value back with the replacements: a control character as a space.
 #guard (match (site "<p>" (.table owaspForHtml) "</p>").verdict with
   | .proved skel => decide (Core.fill skel (Core.Spec.normalizeAll [((.table owaspForHtml : Core.Guard lang), "</p>")] ["a\x01b".toList]) = Core.fill skel ["a b".toList])

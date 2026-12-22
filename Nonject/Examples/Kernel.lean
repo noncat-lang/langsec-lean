@@ -90,6 +90,10 @@ theorem lsWcEscaped_sound : AdHoc.lsWcEscaped.Sound :=
 theorem pyCsvRow_sound : AdHoc.pyCsvRow.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
 
+/-- Ad hoc: a file name in `Content-Disposition`, control characters dropped. -/
+theorem downloadDropControls_sound : AdHoc.downloadDropControls.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
 /-- Ad hoc: `", ".join` and `split(", ")`, names without `", "`. -/
 theorem pyJoinCommaSpace_sound : AdHoc.pyJoinCommaSpace.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)

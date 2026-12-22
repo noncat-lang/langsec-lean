@@ -11,7 +11,9 @@ import org.springframework.web.util.UriUtils;
  * Adapter for {@code lake exe difftest}: reads {"input": ...} lines and answers with
  * {"output": ...} from HtmlUtils.htmlEscape(s) (FUNCTION htmlEscape) or
  * HtmlUtils.htmlEscape(s, "UTF-8") (FUNCTION htmlEscapeUtf8) or
- * UriUtils.encodePathSegment(s, UTF_8) (FUNCTION encodePathSegment).
+ * UriUtils.encodePathSegment(s, UTF_8) (FUNCTION encodePathSegment). For the whole header
+ * of ShopController.attachment(s) (FUNCTION attachment), with {@code difftest --site}: reads
+ * {"inputs": [...]} lines with one value and answers with {"text": ...}.
  */
 public final class Adapter {
   private Adapter() {}
@@ -29,14 +31,16 @@ public final class Adapter {
             case "htmlEscape" -> HtmlUtils.htmlEscape(value);
             case "htmlEscapeUtf8" -> HtmlUtils.htmlEscape(value, "UTF-8");
             case "encodePathSegment" -> UriUtils.encodePathSegment(value, StandardCharsets.UTF_8);
+            case "attachment" -> ShopController.attachment(value);
             default -> throw new IllegalArgumentException("unknown function: " + function);
           };
-      out.println("{\"output\": " + jsonString(result) + "}");
+      String field = function.equals("attachment") ? "text" : "output";
+      out.println("{\"" + field + "\": " + jsonString(result) + "}");
       out.flush();
     }
   }
 
-  /** The string value of the only field of {"input": "..."}. */
+  /** The string value of {"input": "..."} or {"inputs": ["..."]}. */
   static String readInput(String line) {
     int start = line.indexOf('"', line.indexOf(':')) + 1;
     StringBuilder sb = new StringBuilder();

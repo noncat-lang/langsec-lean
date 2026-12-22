@@ -36,7 +36,7 @@ The space is a replacement, not an escape: those characters are read back as spa
 (`subst`). -/
 def owaspTable (es : List (Char × String)) : Table :=
   { Table.ofStrings (es ++ owaspInvalid.map fun c => (c, " ")) with
-    subst := owaspInvalid.map fun c => (c, ' ') }
+    subst := owaspInvalid.map fun c => (c, [' ']) }
 
 def springHtmlEscape : Table :=
   { Table.ofStrings
@@ -104,7 +104,7 @@ def springHtmlEscape : Table :=
      ('\u230a', "&lfloor;"), ('\u230b', "&rfloor;"), ('\u2329', "&lang;"), ('\u232a', "&rang;"),
      ('\u25ca', "&loz;"), ('\u2660', "&spades;"), ('\u2663', "&clubs;"), ('\u2665', "&hearts;"),
      ('\u2666', "&diams;")] with
-    subst := [('\u2329', '\u27e8'), ('\u232a', '\u27e9')] }
+    subst := [('\u2329', ['\u27e8']), ('\u232a', ['\u27e9'])] }
 
 def owaspForHtml : Table :=
   owaspTable [('&', "&amp;"), ('<', "&lt;"), ('>', "&gt;"), ('"', "&#34;"), ('\'', "&#39;")]

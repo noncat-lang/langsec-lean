@@ -465,6 +465,12 @@ def attackValues (F : Format) (extra : List Char) : List (List Char) :=
   F.attacks.map String.toList ++ cs.map (fun c => [c]) ++ cs.map (fun c => ['x', c, 'x']) ++
     pairs ++ [[]]
 
+/-- Values for a guard that drops characters: a value of such characters alone is written
+as nothing, which may be another structure than a value (an empty last field). -/
+def droppedValues (g : Guard) : List (List Char) :=
+  let cs := (g.bs.flatMap fun b => b.codec.keys.filter fun c => (b.codec.apply c).isEmpty).eraseDups
+  (cs.take 8).flatMap fun c => [[c], ['x', c, 'x']]
+
 /-- Positions where the tokens of two lexings differ. -/
 def diffPositions {F : Format} (a b : List F.L.Tok) : List Nat :=
   ((a.zip b).zipIdx.filter fun ((x, y), _) => x ≠ y).map (·.2)
@@ -490,7 +496,7 @@ def searchHole (i : Nat) (n : Nat) : Option (Counterexample s.fmt) :=
   | some (vb, bt, at') =>
     let free := diffPositions bt at'
     let g := ((holesOf s.tmpl).find? (·.idx = i)).map (·.guard)
-    let found := (attackValues F []).filterMap fun a =>
+    let found := (attackValues F [] ++ (g.map droppedValues).getD []).filterMap fun a =>
       -- A nested site's value: the text of the inner site with the attack in its holes.
       -- A validator's: the attack inside a value it lets through, if it rejects the
       -- attack.

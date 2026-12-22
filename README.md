@@ -141,7 +141,8 @@ A template is a list of parts: constant text, `.hole guard`, `.join sep [...]`
 (with `nonEmpty := true` if the program never writes an empty list),
 `.terminated sep [...]`, `.nest fmt [...] guard` (a value that is text of another
 language) and `.opaque guard "reason"`. Guards: `.table t` (a replacement table;
-characters it replaces rather than escapes go in `subst`), `.regex r` (a
+characters it replaces or drops rather than escapes go in `subst`, with the text they are
+read back as: `(c, [])` if dropped), `.regex r` (a
 validator), `.branches [...]` (an encoder that chooses the spelling by the value,
 such as CSV quoting or `shlex.quote`; a branch's codec `.uescape t` writes the
 characters outside ASCII as `\u` escapes, as `json.dumps` does, `.pescape t` as UTF-8

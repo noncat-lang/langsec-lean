@@ -94,6 +94,38 @@ def fieldsOf (D : Desc) (t : String) : Option (List String) :=
 #guard status pyCsvOneFieldBare == "counterexample"
 #guard cxValue pyCsvOneFieldBare == some ""
 
+-- Lossy tables: `Content-Disposition`, control characters dropped.
+#guard toks contentDisposition "attachment; filename=\"a\\\"\\b\";x=1" ==
+  some [("type", "attachment"), ("name", "filename"), ("value", "a\"b"), ("name", "x"), ("value", "1")]
+#guard toks contentDisposition "attachment; filename=\"a\"b\"" == none
+#guard toks contentDisposition "attachment; filename=\"a\nb\"" == none
+#guard dropControls.normalize "a\nb\"\x7f".toList == "ab\"".toList
+#guard status downloadRaw == "counterexample"
+#guard status downloadDropControls == "proved"
+
+def download (t : Encoder.Table) : SiteSpec :=
+  { downloadRaw with parts := ["attachment; filename=\"", .hole (.table t), "\""] }
+
+-- `subst` must say what is read back: without it the value would have to come back.
+#guard status (download { dropControls with subst := [] }) != "proved"
+-- Dropping one of the two characters of an escape: `"` or `\` written as `\` alone.
+#guard cxValue (download { entries := ('"', ['\\']) :: dropControls.entries, subst := ('"', []) :: dropControls.subst }) == some "\""
+#guard cxValue (download { entries := ('\\', ['\\']) :: dropControls.entries, subst := ('\\', []) :: dropControls.subst }) == some "\\"
+-- Several characters for one: `ü` as `ue`, read back as `ue`, not as something else.
+def transliterate (d : String) : Encoder.Table :=
+  { entries := ('ü', "ue".toList) :: dropControls.entries, subst := ('ü', d.toList) :: dropControls.subst }
+#guard status (download (transliterate "ue")) == "proved"
+#guard status (download (transliterate "eu")) != "proved"
+#guard status (download (transliterate "u")) != "proved"
+#guard (transliterate "ue").normalize "Tür\x00".toList == "Tuer".toList
+-- A non-empty value may be written as nothing, and Java's `split` drops an empty last field.
+def javaDrop (drop : List Char) : SiteSpec :=
+  let t : Encoder.Table := ⟨drop.map (·, []), drop.map (·, [])⟩
+  let field : Guard := .branches [{ cond := .plus (.cls (.noneOf [','])), codec := .table t }]
+  { javaJoinNonEmpty with parts := [.join "," [.hole field] (nonEmpty := true)] }
+#guard status (javaDrop []) == "proved"
+#guard cxValue (javaDrop ['\x01']) == some "\x01"
+
 -- No visible consumer.
 #guard status reportLine == "counterexample"
 #guard reportLine.hints.length == 2
