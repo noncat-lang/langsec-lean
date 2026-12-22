@@ -56,6 +56,7 @@ check_module LangSec.Examples.HtmlSpecs '{"greeting": "proved", "profileLink": "
   "onclickHandler": "not-proved", "scriptString": "not-proved"}'
 check_module LangSec.Examples.JsonSpecs '{"profileRaw": "counterexample",
   "profileQuoteOnly": "counterexample", "profileEscaped": "proved", "profileDumps": "proved",
+  "profileDumpsAscii": "proved",
   "tagsStringify": "proved", "orderRaw": "counterexample", "orderDigits": "counterexample",
   "orderInteger": "proved", "nestedWrongDepth": "not-proved"}'
 

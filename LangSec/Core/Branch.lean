@@ -51,6 +51,10 @@ inductive Codec where
   layer's reader returns it (each character read back by `outer`). For the inner
   site of a nested token whose outer guard is not lossless. -/
   | after (k : Codec) (outer : Codec)
+  /-- The table for the characters it lists; every other character outside ASCII as
+  the escape `uEscape c` (`json.dumps` with `ensure_ascii=True`), read back as itself
+  by a consumer that decodes such escapes (`Context.uesc`). -/
+  | uescape (t : Table)
   deriving Repr, DecidableEq
 
 namespace Codec
@@ -62,12 +66,17 @@ def apply : Codec → Char → List Char
   | .table t, c => t.apply c
   | .comp i o, c => o.encode (i.apply c)
   | .after k o, c => (k.apply c).flatMap o.read
+  | .uescape t, c =>
+    match lookupEntry t.entries c with
+    | some r => r
+    | none => if 0x80 ≤ c.toNat then uEscape c else [c]
 
 /-- What the lexer is meant to read back for `c`. -/
 def read : Codec → Char → List Char
   | .table t, c => [t.readAs c]
   | .comp i o, c => o.normalize (i.apply c)
   | .after k o, c => (k.read c).flatMap o.read
+  | .uescape t, c => [t.readAs c]
 end
 
 /-- The characters that are not written and read back as themselves. -/
@@ -75,39 +84,113 @@ def keys : Codec → List Char
   | .table t => t.entries.map Prod.fst ++ t.subst.map Prod.fst
   | .comp i o => i.keys ++ o.entries.map Prod.fst ++ o.subst.map Prod.fst
   | .after k o => k.keys ++ o.keys
+  | .uescape t => t.entries.map Prod.fst ++ t.subst.map Prod.fst
+
+/-- Whether characters outside ASCII that are not keys may be written other than as
+themselves (an escape: `uescape`). -/
+def hi : Codec → Bool
+  | .table _ => false
+  | .comp i _ => i.hi
+  | .after k o => k.hi || hiRead o
+  | .uescape _ => true
+where
+  /-- Whether such characters may be read back other than as themselves. -/
+  hiRead : Codec → Bool
+    | .table _ => false
+    | .comp i _ => i.hi
+    | .after k o => hiRead k || hiRead o
+    | .uescape _ => false
+
+def isUEsc : Codec → Bool
+  | .uescape _ => true
+  | _ => false
 
 def encode (k : Codec) (v : List Char) : List Char := v.flatMap k.apply
 def decodeAs (k : Codec) (v : List Char) : List Char := v.flatMap k.read
 
 /-- Every character is read back as itself (checked on the keys; every other
 character is, by `uniform`). -/
-def lossless (k : Codec) : Bool := k.keys.all fun c => k.read c == [c]
+def lossless (k : Codec) : Bool := !hi.hiRead k && k.keys.all fun c => k.read c == [c]
 
 theorem table_apply_of_not_mem {t : Table} {c : Char} (h : c ∉ t.entries.map Prod.fst) :
     t.apply c = [c] := by
   simp [Table.apply, lookupEntry_eq_none h]
 
-theorem uniform : ∀ (k : Codec) {c : Char}, c ∉ k.keys → k.apply c = [c] ∧ k.read c = [c]
+/-- A character that is not a key is written and read back as itself, unless the codec
+escapes characters outside ASCII and `c` is one (`hi`); it is read back as itself
+unless such characters may be read back otherwise (`hi.hiRead`). -/
+theorem uniform' : ∀ (k : Codec) {c : Char}, c ∉ k.keys →
+    ((k.hi = false ∨ c.toNat < 0x80) → k.apply c = [c] ∧ k.read c = [c]) ∧
+    ((hi.hiRead k = false ∨ c.toNat < 0x80) → k.read c = [c])
   | .table t, c, h => by
     simp only [keys, List.mem_append, not_or] at h
-    exact ⟨table_apply_of_not_mem h.1, by simp [read, Table.readAs_of_not_mem h.2]⟩
+    have := table_apply_of_not_mem h.1
+    have hr : read (.table t) c = [c] := by simp [read, Table.readAs_of_not_mem h.2]
+    exact ⟨fun _ => ⟨this, hr⟩, fun _ => hr⟩
   | .comp i o, c, h => by
     simp only [keys, List.mem_append, not_or] at h
-    have hi := (uniform i h.1.1).1
-    refine ⟨?_, ?_⟩
-    · simp [apply, hi, Table.encode, table_apply_of_not_mem h.1.2]
-    · simp [read, hi, Table.normalize, Table.readAs_of_not_mem h.2]
+    have both : (i.hi = false ∨ c.toNat < 0x80) →
+        apply (.comp i o) c = [c] ∧ read (.comp i o) c = [c] := fun hp => by
+      have hi := ((uniform' i h.1.1).1 hp).1
+      exact ⟨by simp [apply, hi, Table.encode, table_apply_of_not_mem h.1.2],
+        by simp [read, hi, Table.normalize, Table.readAs_of_not_mem h.2]⟩
+    exact ⟨fun hp => both hp, fun hp => (both hp).2⟩
   | .after k o, c, h => by
     simp only [keys, List.mem_append, not_or] at h
-    have hk := uniform k h.1
-    have ho := (uniform o h.2).2
-    exact ⟨by simp [apply, hk.1, ho], by simp [read, hk.2, ho]⟩
+    have ik := uniform' k h.1
+    have io := uniform' o h.2
+    refine ⟨fun hp => ?_, fun hp => ?_⟩
+    · have hp1 : k.hi = false ∨ c.toNat < 0x80 := by
+        rcases hp with hp | hp
+        · simp only [hi, Bool.or_eq_false_iff] at hp
+          exact .inl hp.1
+        · exact .inr hp
+      have hp2 : hi.hiRead o = false ∨ c.toNat < 0x80 := by
+        rcases hp with hp | hp
+        · simp only [hi, Bool.or_eq_false_iff] at hp
+          exact .inl hp.2
+        · exact .inr hp
+      have hk := ik.1 hp1
+      have ho := io.2 hp2
+      exact ⟨by simp [apply, hk.1, ho], by simp [read, hk.2, ho]⟩
+    · have hp1 : hi.hiRead k = false ∨ c.toNat < 0x80 := by
+        rcases hp with hp | hp
+        · simp only [hi.hiRead, Bool.or_eq_false_iff] at hp
+          exact .inl hp.1
+        · exact .inr hp
+      have hp2 : hi.hiRead o = false ∨ c.toNat < 0x80 := by
+        rcases hp with hp | hp
+        · simp only [hi.hiRead, Bool.or_eq_false_iff] at hp
+          exact .inl hp.2
+        · exact .inr hp
+      simp [read, ik.2 hp1, io.2 hp2]
+  | .uescape t, c, h => by
+    simp only [keys, List.mem_append, not_or] at h
+    have hr : read (.uescape t) c = [c] := by simp [read, Table.readAs_of_not_mem h.2]
+    refine ⟨fun hp => ⟨?_, hr⟩, fun _ => hr⟩
+    have hasc : c.toNat < 0x80 := by
+      rcases hp with hp | hp
+      · simp [hi] at hp
+      · exact hp
+    have : ¬ 0x80 ≤ c.toNat := by omega
+    simp [apply, lookupEntry_eq_none h.1, this]
+
+theorem uniform (k : Codec) {c : Char} (h : c ∉ k.keys) (hp : k.hi = false ∨ c.toNat < 0x80) :
+    k.apply c = [c] ∧ k.read c = [c] :=
+  (uniform' k h).1 hp
+
+/-- `uescape` writes a character outside ASCII that is not a key as its escape. -/
+theorem uescape_apply {t : Table} {c : Char} (h : c ∉ (Codec.uescape t).keys)
+    (hc : 0x80 ≤ c.toNat) : (Codec.uescape t).apply c = uEscape c ∧ (Codec.uescape t).read c = [c] := by
+  simp only [keys, List.mem_append, not_or] at h
+  simp [apply, read, lookupEntry_eq_none h.1, hc, Table.readAs_of_not_mem h.2]
 
 theorem read_of_lossless {k : Codec} (h : k.lossless = true) (c : Char) : k.read c = [c] := by
+  simp only [lossless, Bool.and_eq_true, Bool.not_eq_true'] at h
   by_cases hc : c ∈ k.keys
-  · have := List.all_eq_true.mp h c hc
+  · have := List.all_eq_true.mp h.2 c hc
     simpa using this
-  · exact (uniform k hc).2
+  · exact (uniform' k hc).2 (.inl h.1)
 
 theorem decodeAs_of_lossless {k : Codec} (h : k.lossless = true) (v : List Char) :
     k.decodeAs v = v := by
@@ -183,6 +266,36 @@ theorem fresh_not_mem {l : List Char} {x : Char} (h : fresh l = some x) : x ∉ 
   have := List.find?_some h
   simpa using this
 
+/-- The ASCII characters, the usual representatives first. -/
+def asciiPool : List Char := "qxzQXZ79~".toList ++ (List.range 0x80).map Char.ofNat
+
+/-- An ASCII character not in `l`; `none` only if `l` holds them all. -/
+def freshA (l : List Char) : Option Char := asciiPool.find? fun c => decide (c ∉ l ∧ c.toNat < 0x80)
+
+/-- A character outside ASCII not in `l`. -/
+def freshN (l : List Char) : Option Char := freshPool.find? fun c => decide (c ∉ l ∧ 0x80 ≤ c.toNat)
+
+theorem freshA_spec {l : List Char} {x : Char} (h : freshA l = some x) :
+    x ∉ l ∧ x.toNat < 0x80 := by
+  unfold freshA at h
+  simpa using List.find?_some h
+
+theorem freshA_none {l : List Char} (h : freshA l = none) {c : Char} (hc : c.toNat < 0x80) :
+    c ∈ l := by
+  unfold freshA at h
+  rw [List.find?_eq_none] at h
+  have hmem : c ∈ asciiPool := by
+    simp only [asciiPool, List.mem_append, List.mem_map, List.mem_range]
+    exact .inr ⟨c.toNat, hc, Char.ofNat_toNat c⟩
+  have := h c hmem
+  simp only [decide_eq_true_eq, not_and] at this
+  exact Decidable.byContradiction fun hn => this hn hc
+
+theorem freshN_spec {l : List Char} {x : Char} (h : freshN l = some x) :
+    x ∉ l ∧ 0x80 ≤ x.toNat := by
+  unfold freshN at h
+  simpa using List.find?_some h
+
 /-- The characters to look at for the pair `(r, s)`. -/
 def cands (k : Codec) (r : Regex) (s : C.S) : List Char :=
   r.mentioned ++ C.specials s ++ k.keys
@@ -194,6 +307,28 @@ def stepOk (k : Codec) (P : List (Regex × C.S)) (r : Regex) (s : C.S) (c : Char
     | some (s', out) => decide (out = (k.read c).reverse) && decide ((r.deriv c, s') ∈ P)
     | none => false
 
+/-- A character `y` that stands for the plain characters is safe from `(r, s)`. -/
+def plainOk (P : List (Regex × C.S)) (r : Regex) (s : C.S) : Option Char → Bool
+  | none => false
+  | some y => decide (r.deriv y = .empty) || (C.holeCtx s && decide ((r.deriv y, C.after s) ∈ P))
+
+/-- The characters that are not candidates are safe from `(r, s)`: one representative
+for them all, or, if the codec escapes characters outside ASCII, one for those inside
+and one for those outside ASCII (read back through `Context.uesc`). -/
+def freshOk (k : Codec) (P : List (Regex × C.S)) (r : Regex) (s : C.S) : Bool :=
+  let cs := C.cands k r s
+  if k.hi then
+    (match freshA cs with
+     | none => true
+     | some y => C.plainOk P r s (some y)) &&
+    match freshN cs with
+    | none => false
+    | some y => decide (r.deriv y = .empty) ||
+        (k.isUEsc && match C.uesc s with
+          | some s' => decide ((r.deriv y, s') ∈ P)
+          | none => false)
+  else C.plainOk P r s (fresh cs)
+
 /-- The pair `(r, s)` is safe, and all its successors are in `P`. -/
 def nodeOk (k : Codec) (post : List Char) (P : List (Regex × C.S)) (x : Regex × C.S) : Bool :=
   let (r, s) := x
@@ -201,10 +336,7 @@ def nodeOk (k : Codec) (post : List Char) (P : List (Regex × C.S)) (x : Regex �
     | some (_, out) => decide (out = [])
     | none => false) &&
   (C.cands k r s).all (C.stepOk k P r s) &&
-  match fresh (C.cands k r s) with
-  | none => false
-  | some y => decide (r.deriv y = .empty) ||
-      (C.holeCtx s && decide ((r.deriv y, C.after s) ∈ P))
+  C.freshOk k P r s
 
 /-- Every pair of `P` is safe and has its successors in `P`. -/
 def closedSet (k : Codec) (post : List Char) (P : List (Regex × C.S)) : Bool :=
@@ -226,9 +358,16 @@ def succs (k : Codec) (x : Regex × C.S) : List (Regex × C.S) :=
     if C.valid c && r.deriv c != .empty then
       (C.subRun s (k.apply c)).map fun (s', _) => (r.deriv c, s')
     else none
-  let viaFresh := match fresh (C.cands k r s) with
+  let plain (y : Option Char) := match y with
     | some y => if r.deriv y != .empty then [(r.deriv y, C.after s)] else []
     | none => []
+  let viaFresh :=
+    if k.hi then
+      plain (freshA (C.cands k r s)) ++
+      match freshN (C.cands k r s), C.uesc s with
+      | some y, some s' => if r.deriv y != .empty then [(r.deriv y, s')] else []
+      | _, _ => []
+    else plain (fresh (C.cands k r s))
   viaCands ++ viaFresh
 
 /-- Breadth-first search for the reachable pairs, with a bound on their number. -/
@@ -293,22 +432,60 @@ theorem explore_sound {k : Codec} {post : List Char} {P : List (Regex × C.S)}
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
           exact ⟨s', by rw [hsub, hok.1], hok.2⟩
         · contradiction
-      · simp only [cands, List.mem_append, not_or] at hcand
+      · have hcand' := hcand
+        simp only [cands, List.mem_append, not_or] at hcand
         obtain ⟨⟨hm, hs⟩, hk⟩ := hcand
-        obtain ⟨happ, hread⟩ := Codec.uniform k hk
-        split at hfresh
-        · contradiction
-        · rename_i y hy
-          have hyn := fresh_not_mem hy
+        -- A plain character, standing for `y`.
+        have plainStep : ∀ y, y ∉ C.cands k r s → C.plainOk P r s (some y) = true →
+            k.apply c = [c] → k.read c = [c] →
+            ∃ s', C.subRun s (k.apply c) = some (s', (k.read c).reverse) ∧ (r.deriv c, s') ∈ P := by
+          intro y hyn hpl happ hread
           simp only [cands, List.mem_append, not_or] at hyn
           have hdu : r.deriv c = r.deriv y := Regex.deriv_uniform r hm hyn.1.1
-          rw [← hdu] at hfresh
-          simp only [hne, decide_false, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq]
-            at hfresh
-          refine ⟨C.after s, ?_, hfresh.2⟩
+          simp only [plainOk, ← hdu, hne, decide_false, Bool.false_or, Bool.and_eq_true,
+            decide_eq_true_eq] at hpl
+          refine ⟨C.after s, ?_, hpl.2⟩
           rw [happ, hread]
-          simp only [subRun, C.plain hfresh.1 hc hs, List.reverse_cons, List.reverse_nil,
+          simp only [subRun, C.plain hpl.1 hc hs, List.reverse_cons, List.reverse_nil,
             List.nil_append]
+        unfold freshOk at hfresh
+        cases hhi : k.hi with
+        | false =>
+          simp only [hhi, Bool.false_eq_true, ↓reduceIte] at hfresh
+          obtain ⟨happ, hread⟩ := Codec.uniform k hk (.inl hhi)
+          cases hy : fresh (C.cands k r s) with
+          | none => simp [hy, plainOk] at hfresh
+          | some y => exact plainStep y (fresh_not_mem hy) (hy ▸ hfresh) happ hread
+        | true =>
+          simp only [hhi, ↓reduceIte, Bool.and_eq_true] at hfresh
+          by_cases hasc : c.toNat < 0x80
+          · obtain ⟨happ, hread⟩ := Codec.uniform k hk (.inr hasc)
+            cases hy : freshA (C.cands k r s) with
+            | none => exact absurd (freshA_none hy hasc) hcand'
+            | some y =>
+              have h1 := hfresh.1
+              simp only [hy] at h1
+              exact plainStep y (freshA_spec hy).1 h1 happ hread
+          · have hN := hfresh.2
+            split at hN
+            · contradiction
+            · rename_i y hy
+              have hyn := (freshN_spec hy).1
+              simp only [cands, List.mem_append, not_or] at hyn
+              have hdu : r.deriv c = r.deriv y := Regex.deriv_uniform r hm hyn.1.1
+              simp only [← hdu, hne, decide_false, Bool.false_or, Bool.and_eq_true] at hN
+              obtain ⟨hu, hP'⟩ := hN
+              split at hP'
+              · rename_i s' hus
+                simp only [decide_eq_true_eq] at hP'
+                cases k with
+                | uescape t =>
+                  obtain ⟨happ, hread⟩ := Codec.uescape_apply hk (by omega)
+                  refine ⟨s', ?_, hP'⟩
+                  rw [happ, hread, Context.subRun_eq_runSub, C.uesc_ok hus c hc (by omega)]
+                  rfl
+                | _ => simp [Codec.isUEsc] at hu
+              · contradiction
     obtain ⟨s', hsub, hmem'⟩ := step
     obtain ⟨e, he, hrun⟩ := ih (r.deriv c) s' hmem' hrest hacc'
     refine ⟨e, he, ?_⟩

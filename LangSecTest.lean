@@ -18,3 +18,4 @@ import LangSecTest.Reference.ShellBlock
 import LangSecTest.Reference.SqlBlock
 import LangSecTest.Reference.HtmlBlock
 import LangSecTest.Reference.Verdicts
+import LangSecTest.Fmt.UEscape

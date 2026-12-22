@@ -120,7 +120,8 @@ A template is a list of parts: constant text, `.hole guard`, `.join sep [...]`
 language) and `.opaque guard "reason"`. Guards: `.table t` (a replacement table;
 characters it replaces rather than escapes go in `subst`), `.regex r` (a
 validator), `.branches [...]` (an encoder that chooses the spelling by the value,
-such as CSV quoting or `shlex.quote`), `.raw`. A consumer that matches no
+such as CSV quoting or `shlex.quote`; a branch's codec `.uescape t` writes the
+characters outside ASCII as `\u` escapes, as `json.dumps` does), `.raw`. A consumer that matches no
 building block is written as a `Fmt.Desc.Desc`, a small state machine with a
 stack for nesting; see
 `vlsReader` in `LangSec/Examples/AdHoc.lean`. The skill

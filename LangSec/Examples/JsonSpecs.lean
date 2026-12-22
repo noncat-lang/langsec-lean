@@ -10,6 +10,8 @@ JSON built with string operations, read with `json.loads` or `JSON.parse`:
   quote).
 * `profileEscaped`: proved (the JSON string escapes, inside quotes of the constant text).
 * `profileDumps`: proved (`json.dumps(name, ensure_ascii=False)` as the value).
+* `profileDumpsAscii`: proved (`json.dumps(name)`: characters outside ASCII as `\u`
+  escapes, read back by the parser).
 * `tagsStringify`: proved (`JSON.stringify` of each tag, joined with `,` inside `[...]`:
   an empty list gives `[]`, which no list of tags gives).
 * `orderRaw`: counterexample (a number position, the id as it is).
@@ -41,6 +43,11 @@ def profileDumps : SiteSpec where
   name := "profile (json, json.dumps)"
   fmt := Json.document.format
   parts := ["{\"name\": ", .hole Json.pyDumps, ", \"admin\": false}"]
+
+def profileDumpsAscii : SiteSpec where
+  name := "profile (json, json.dumps with ensure_ascii)"
+  fmt := Json.document.format
+  parts := ["{\"name\": ", .hole Json.pyDumpsAscii, ", \"admin\": false}"]
 
 def tagsStringify : SiteSpec where
   name := "tags (json, JSON.stringify each, joined)"
