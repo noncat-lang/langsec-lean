@@ -20,7 +20,9 @@ theorem is not saved: put the same two lines into a module (as in
 For a counterexample, the tool takes the two value sets the search found (harmless and
 with the attack) and has the kernel check `¬ s.Sound` with
 `SiteSpec.not_sound_of_refutes s v v'` (for an inner site, `SiteSpec.not_sound_at`):
-two lexings, not the search.
+two lexings, not the search. If the difference shows only in what the consumer's parser
+makes of the tokens (`Format.normalize`), it checks `¬ s.SoundNorm` instead
+(`SiteSpec.not_soundNorm_of_refutes`, `SiteSpec.not_soundNorm_at`).
 -/
 
 namespace Nonject.Check
@@ -74,14 +76,16 @@ def kernelCheck (env : Environment) (decl : Name) : IO (Except String Nat) :=
 
 /-- Checks in the kernel that the values `v`, `v'` refute (R) for `decl`
 (`SiteSpec.not_sound_of_refutes`), or for its inner site along `path`
-(`SiteSpec.not_sound_at`). -/
-def kernelRefute (env : Environment) (decl : Name) (path : List Nat) (v v' : Fmt.Val) :
-    IO (Except String Nat) :=
+(`SiteSpec.not_sound_at`). With `norm`: that they refute `SoundNorm`. -/
+def kernelRefute (env : Environment) (decl : Name) (path : List Nat) (v v' : Fmt.Val)
+    (norm : Bool := false) : IO (Except String Nat) :=
   kernelRun env do
     let f ← if path.isEmpty then
-        mkAppM ``Fmt.SiteSpec.not_sound_of_refutes #[mkConst decl, valExpr v, valExpr v']
+        mkAppM (if norm then ``Fmt.SiteSpec.not_soundNorm_of_refutes
+          else ``Fmt.SiteSpec.not_sound_of_refutes) #[mkConst decl, valExpr v, valExpr v']
       else
-        mkAppM ``Fmt.SiteSpec.not_sound_at #[mkConst decl, toExpr path, valExpr v, valExpr v']
+        mkAppM (if norm then ``Fmt.SiteSpec.not_soundNorm_at
+          else ``Fmt.SiteSpec.not_sound_at) #[mkConst decl, toExpr path, valExpr v, valExpr v']
     decideDecl (decl.str "_kernelInsecure") f
 
 /-- The theorem a user can keep, as Lean source. -/
@@ -89,15 +93,18 @@ def keepSound (decl : Name) : String :=
   s!"theorem {decl.componentsRev.headD decl}_sound : {decl}.Sound :=\n" ++
   "  Nonject.Fmt.SiteSpec.sound_of_isProved _ (by decide +kernel)"
 
-def keepRefute (decl : Name) (path : List Nat) (v v' : Fmt.Val) : String :=
+def keepRefute (decl : Name) (path : List Nat) (v v' : Fmt.Val) (norm : Bool := false) :
+    String :=
   let name := decl.componentsRev.headD decl
+  let sound := if norm then "SoundNorm" else "Sound"
+  let lemma := if norm then "not_soundNorm" else "not_sound"
   if path.isEmpty then
-    s!"theorem {name}_insecure : ¬ {decl}.Sound :=\n" ++
-    s!"  Nonject.Fmt.SiteSpec.not_sound_of_refutes _\n    {v.toLean}\n    {v'.toLean}\n" ++
+    s!"theorem {name}_insecure : ¬ {decl}.{sound} :=\n" ++
+    s!"  Nonject.Fmt.SiteSpec.{lemma}_of_refutes _\n    {v.toLean}\n    {v'.toLean}\n" ++
     "    (by decide +kernel)"
   else
-    s!"theorem {name}_insecure : ∃ t, {decl}.innerPath? {path} = some t ∧ ¬ t.Sound :=\n" ++
-    s!"  Nonject.Fmt.SiteSpec.not_sound_at _ {path}\n    {v.toLean}\n    {v'.toLean}\n" ++
+    s!"theorem {name}_insecure : ∃ t, {decl}.innerPath? {path} = some t ∧ ¬ t.{sound} :=\n" ++
+    s!"  Nonject.Fmt.SiteSpec.{lemma}_at _ {path}\n    {v.toLean}\n    {v'.toLean}\n" ++
     "    (by decide +kernel)"
 
 end Nonject.Check

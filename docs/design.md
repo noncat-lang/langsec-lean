@@ -393,8 +393,22 @@ values tokens of the same kinds (`fill_shapes`; the kind of a token does not dep
 its content, `Format.shape_tok`), so no skeleton fits both. The search returns the two
 sets with the counterexample (the harmless values and those with the attack). For a
 counterexample of an inner site, `SiteSpec.not_sound_at` proves the same for the inner
-site. A counterexample that shows only in what the consumer's parser makes of the
-tokens (`Format.normalize`) does not refute (R) itself; `check --kernel` says so.
+site.
+
+A counterexample can show only in what the consumer's parser makes of the tokens
+(`Format.normalize`): a reader that drops empty cells returns one cell less for an empty
+value, although the tokens before it follow the skeleton. That does not refute (R). It
+refutes `SiteSpec.SoundNorm`, the same statement about the normalised tokens, and
+`SiteSpec.not_soundNorm_of_refutes` (`not_soundNorm_at` for an inner site) proves it from
+the two value sets. `check --kernel` checks this theorem when the values do not refute
+(R), and the report names the property (`"refutes": "SoundNorm"`).
+
+Neither property implies the other. `SoundNorm` follows from (R) if a normalised
+skeleton is a skeleton (`Sound.soundNorm`; with `normalize = id` the two are the same).
+*Proved* means (R) only. So a block whose `normalize` drops or merges tokens depending
+on their content must give those tokens a kind of their own, as `Java.split` does for
+empty fields; otherwise a site can be proved although the consumer's result varies
+(`firstCell` in `NonjectTest/Fmt/Refute.lean`).
 
 ## 8. Internal representation
 

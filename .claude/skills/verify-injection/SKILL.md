@@ -334,8 +334,9 @@ not on the compiled checker (seconds per site; a few GB of memory for the larger
 blocks), and the report gives each as a theorem. A verdict the kernel does not confirm
 is reported as not proved. Usually the compiled code and the definitions differ (an
 `implemented_by` in the model): remove it. For a counterexample it can also mean that
-the tokens differ only in what the consumer's parser makes of them (`normalize`):
-report the finding with that caveat.
+only the content of tokens differs, not their kinds: report the finding with that caveat.
+If the report says `SoundNorm fails`, the attack changes what the consumer's parser
+returns (`normalize`), not the tokens before it: report it as a finding.
 
 - `PROVED`: (R) for every value the guards let through, provided the model
   matches the code (step 4). Lossy holes and opaque tokens are listed.

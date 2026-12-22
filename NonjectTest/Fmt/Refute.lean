@@ -56,4 +56,61 @@ theorem lsWcRaw_insecure : ¬ AdHoc.lsWcRaw.Sound :=
 example (h : AdHoc.lsWcRaw.verdict.isProved = true) : False :=
   lsWcRaw_insecure (SiteSpec.sound_of_isProved _ h)
 
+/-! ## Counterexamples that show only after `normalize`
+
+A reader of CSV rows that throws empty cells away (JavaScript's `row.filter(Boolean)`).
+`scripts/test-check.sh` runs `check --kernel` on these sites. -/
+
+def cells : Desc.Desc :=
+  { Py.csvReader with
+    name := "csv.reader, empty cells dropped"
+    normalize := fun ts => ts.filter fun t => t.kind != "field" || !t.text.isEmpty }
+
+/-- `"login," + cell`. -/
+def lastCell : SiteSpec where
+  name := "a CSV row ending in a cell, empty cells dropped"
+  fmt := cells.format
+  parts := [.lit "login,", .hole Py.csvField]
+
+/-- `cell + ",login"`. -/
+def firstCell : SiteSpec where
+  name := "a CSV row starting with a cell, empty cells dropped"
+  fmt := cells.format
+  parts := [.hole Py.csvField, .lit ",login"]
+
+/-- `lastCell` in an HTML attribute. -/
+def rowAttribute : SiteSpec where
+  name := "a CSV row in an HTML attribute, empty cells dropped"
+  fmt := Blocks.Html.document.format
+  parts := [.lit "<p data-row=\"", .nest cells.format [.lit "login,", .hole Py.csvField]
+      Blocks.Html.htmlEscape,
+    .lit "\"></p>"]
+
+def cell (x : String) : Val := .str x.toList .nil
+
+-- The tokens are of the same kinds, what the reader returns is not.
+#guard lastCell.refutation 16 == some ([], cell "a", cell "")
+#guard !lastCell.refutes (cell "a") (cell "")
+#guard lastCell.refutesNorm (cell "a") (cell "")
+#guard !lastCell.refutesNorm (cell "a") (cell "b,\"")
+#guard rowAttribute.refutation 16 == some ([0], cell "a", cell "")
+#guard !rowAttribute.refutesAt [0] (cell "a") (cell "")
+#guard rowAttribute.refutesNormAt [0] (cell "a") (cell "")
+#guard !rowAttribute.refutesNormAt [1] (cell "a") (cell "")
+
+theorem lastCell_insecure : ¬ lastCell.SoundNorm :=
+  SiteSpec.not_soundNorm_of_refutes _ (cell "a") (cell "") (by decide +kernel)
+
+theorem rowAttribute_insecure : ∃ t, rowAttribute.innerPath? [0] = some t ∧ ¬ t.SoundNorm :=
+  SiteSpec.not_soundNorm_at _ [0] (cell "a") (cell "") (by decide +kernel)
+
+-- (R) does not give `SoundNorm`: this site is proved, its reader still loses a cell.
+theorem firstCell_sound_not_norm : firstCell.Sound ∧ ¬ firstCell.SoundNorm :=
+  ⟨SiteSpec.sound_of_isProved _ (by decide +kernel),
+    SiteSpec.not_soundNorm_of_refutes _ (cell "a") (cell "") (by decide +kernel)⟩
+
+-- Without a `normalize`, the two are the same.
+example : ¬ AdHoc.lsWcRaw.SoundNorm :=
+  fun h => lsWcRaw_insecure ((SiteSpec.soundNorm_iff_sound _ fun _ => rfl).mp h)
+
 end NonjectTest.Fmt.Refute
