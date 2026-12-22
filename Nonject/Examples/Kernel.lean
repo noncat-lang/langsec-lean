@@ -188,6 +188,10 @@ theorem backendFileQuote_insecure : ¬ backendFileQuote.Sound :=
     (.str "../x".toList .nil)
     (by decide +kernel)
 
+/-- srcset in HTML, two URLs with `encodeURIComponent`: three layers. -/
+theorem imageSrcset_sound : imageSrcset.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
 /-- srcset in HTML: `encodeURI` leaves a comma at the end of the URL (the srcset site;
 its value is a text of the URL's site). -/
 theorem imageSrcsetEncodeUri_insecure :

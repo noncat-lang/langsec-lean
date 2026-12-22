@@ -629,12 +629,34 @@ two ad hoc formats, and
 counterexample of every building block, and for the inner site of a URL nested in
 HTML (`∃ t, s.innerPath? [0] = some t ∧ ¬ t.Sound`), each checked from the two value
 sets. Evaluating the counterexample *verdict* in the kernel instead means evaluating
-the search, which is feasible only for small blocks: `ls | wc -l` one second, a SQL
-site 4 s and 1.8 GB, a URL in HTML 11 s and 3.7 GB, while JSON, HTML and the whole
-`href` did not finish within 9 GB. `lake exe check --kernel` checks every proved site
+the search, which is feasible only for small blocks: a SQL site or a URL in HTML takes
+2 s and 0.9 GB, while JSON, HTML and the whole `href` do not finish within 9 GB. `lake exe check --kernel` checks every proved site
 and every counterexample of the given modules in the kernel (all 30 proved sites and
 28 counterexamples of the examples and demos are confirmed; in CI: the ad hoc
 examples, the URL examples and the project that requires nonject by git URL).
+
+The kernel remembers every intermediate term, so what costs memory is the number of
+small steps. Measured for `imageSrcset_sound` (three layers: a URL in a `srcset` in
+HTML), time and peak resident memory of the `lean` process:
+
+| | Time | Peak memory |
+|---|---|---|
+| before | 16.7 s | 4.2 GB |
+| now | 3.8 s | 1.2 GB (0.6 GB of it are the libraries) |
+
+All kernel checks of the example modules together went from 206 s to 29 s. What did it:
+
+* a state is read from a long table by rows (`Core.lookupD`); before, each access walked
+  through up to 2246 states of the HTML block, 0.1 s and 30 MB each time;
+* `branchCheck` looks only at the characters of classes that can come first in the
+  condition (`Regex.firsts`), and computes one derivative for all characters in the same
+  classes (`Regex.deriv_congr`, `Context.candGroups`);
+* sets of characters are numbers with one bit per character (`Core.hasChar`), which the
+  kernel tests in one step; characters that are plain in a sub-mode are not run through
+  the lexer (`Context.isPlain`);
+* the library imports only the parts of `Lean` it needs (0.8 GB less in every process).
+
+Compiled code runs the usual functions instead; `csimp` theorems say they are equal.
 
 Verdicts that changed with the migration are all sharper, each with a
 counterexample that the real system confirms:

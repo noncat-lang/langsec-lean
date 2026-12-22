@@ -1,3 +1,4 @@
+import NonjectTest.Lookup
 import NonjectTest.Sql.Lexer
 import NonjectTest.Encoder.Table
 import NonjectTest.Validator.Number

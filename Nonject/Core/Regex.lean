@@ -1,3 +1,5 @@
+import Nonject.Core.Lookup
+
 /-!
 # Regular expressions over characters
 
@@ -9,6 +11,7 @@ one is a question for the differential test, so no separate semantics is needed.
 
 `deriv_uniform` is what makes the guard checks finite: all characters that the
 expression does not mention behave alike, so one representative stands for them.
+`deriv_congr` keeps them small: characters in the same classes behave alike.
 
 `Regex.parse` reads the usual notation (`[^,\n]*`, `[0-9]{1,9}`, `a|b`, `(..)`,
 `?`, `+`, `.`, escapes); its result is the model, and `parse` itself is not
@@ -26,8 +29,8 @@ inductive CClass where
 namespace CClass
 
 def test : CClass → Char → Bool
-  | .oneOf cs, c => cs.contains c
-  | .noneOf cs, c => !cs.contains c
+  | .oneOf cs, c => hasChar cs c
+  | .noneOf cs, c => !hasChar cs c
 
 /-- The characters the class mentions. -/
 def chars : CClass → List Char
@@ -126,22 +129,111 @@ theorem accepts_empty : ∀ cs, accepts .empty cs = false
   | [] => rfl
   | _ :: cs => accepts_empty cs
 
-/-- **All characters the expression does not mention have the same derivative.** -/
-theorem deriv_uniform : ∀ (r : Regex) {c c' : Char}, c ∉ r.mentioned → c' ∉ r.mentioned →
+/-! ## Characters that behave alike -/
+
+/-- The classes that the first character of a match can belong to: all that the
+derivative looks at. For `/img/[a-z]*` that is `/` alone. -/
+def firsts : Regex → List CClass
+  | .empty | .eps => []
+  | .cls k => [k]
+  | .seq a b => if nullable a then firsts a ++ firsts b else firsts a
+  | .alt a b => firsts a ++ firsts b
+  | .star a => firsts a
+
+/-- **Characters that are in the same of these classes have the same derivative.** -/
+theorem deriv_congr : ∀ {r : Regex} {c c' : Char}, (∀ k ∈ r.firsts, k.test c = k.test c') →
     deriv r c = deriv r c'
-  | .empty, _, _, _, _ => rfl
-  | .eps, _, _, _, _ => rfl
-  | .cls k, c, c', hc, hc' => by
-    simp only [deriv, CClass.test_uniform k hc hc']
-  | .seq a b, c, c', hc, hc' => by
-    simp only [mentioned, List.mem_append, not_or] at hc hc'
-    simp only [deriv, deriv_uniform a hc.1 hc'.1, deriv_uniform b hc.2 hc'.2]
-  | .alt a b, c, c', hc, hc' => by
-    simp only [mentioned, List.mem_append, not_or] at hc hc'
-    simp only [deriv, deriv_uniform a hc.1 hc'.1, deriv_uniform b hc.2 hc'.2]
-  | .star a, c, c', hc, hc' => by
-    simp only [mentioned] at hc hc'
-    simp only [deriv, deriv_uniform a hc hc']
+  | .empty, _, _, _ | .eps, _, _, _ => rfl
+  | .cls k, _, _, h => by simp only [deriv, h k (List.mem_singleton.mpr rfl)]
+  | .seq a b, _, _, h => by
+    simp only [firsts] at h
+    simp only [deriv]
+    split
+    · rename_i ha
+      rw [ite_eq_left ha] at h
+      rw [deriv_congr (r := a) fun k hk => h k (List.mem_append_left _ hk),
+        deriv_congr (r := b) fun k hk => h k (List.mem_append_right _ hk)]
+    · rename_i ha
+      rw [ite_eq_right ha] at h
+      rw [deriv_congr (r := a) h]
+  | .alt a b, _, _, h => by
+    simp only [deriv, deriv_congr (r := a) fun k hk => h k (List.mem_append_left _ hk),
+      deriv_congr (r := b) fun k hk => h k (List.mem_append_right _ hk)]
+  | .star a, _, _, h => by simp only [deriv, deriv_congr (r := a) h]
+
+/-- **All characters that these classes do not mention have the same derivative.** -/
+theorem deriv_uniform {r : Regex} {c c' : Char} (hc : ∀ k ∈ r.firsts, c ∉ k.chars)
+    (hc' : ∀ k ∈ r.firsts, c' ∉ k.chars) : deriv r c = deriv r c' :=
+  deriv_congr fun k hk => k.test_uniform (hc k hk) (hc' k hk)
+
+/-- Put `c` into the group with the key `key`. -/
+def addTo (key : List Bool) (c : Char) :
+    List (List Bool × List Char) → List (List Bool × List Char)
+  | [] => [(key, [c])]
+  | g :: gs => if g.1 = key then (key, c :: g.2) :: gs else g :: addTo key c gs
+
+/-- The characters in groups: two are together if they are in the same classes. -/
+def groups (ks : List CClass) : List Char → List (List Bool × List Char)
+  | [] => []
+  | c :: cs => addTo (ks.map (·.test c)) c (groups ks cs)
+
+theorem addTo_mem {key : List Bool} {c x : Char} : ∀ {gs : List (List Bool × List Char)},
+    (x = c ∨ ∃ g ∈ gs, x ∈ g.2) → ∃ g ∈ addTo key c gs, x ∈ g.2
+  | [], h => by
+    rcases h with rfl | ⟨g, hg, _⟩
+    · exact ⟨_, List.mem_singleton.mpr rfl, List.mem_singleton.mpr rfl⟩
+    · simp at hg
+  | g :: gs, h => by
+    simp only [addTo]
+    split
+    · rcases h with rfl | ⟨g', hg', hx⟩
+      · exact ⟨_, List.mem_cons_self .., List.mem_cons_self ..⟩
+      · rcases List.mem_cons.mp hg' with rfl | hg'
+        · exact ⟨_, List.mem_cons_self .., List.mem_cons_of_mem _ hx⟩
+        · exact ⟨g', List.mem_cons_of_mem _ hg', hx⟩
+    · rcases h with rfl | ⟨g', hg', hx⟩
+      · obtain ⟨g'', h1, h2⟩ := addTo_mem (gs := gs) (key := key) (c := x) (.inl rfl)
+        exact ⟨g'', List.mem_cons_of_mem _ h1, h2⟩
+      · rcases List.mem_cons.mp hg' with rfl | hg'
+        · exact ⟨_, List.mem_cons_self .., hx⟩
+        · obtain ⟨g'', h1, h2⟩ := addTo_mem (gs := gs) (key := key) (c := c) (.inr ⟨g', hg', hx⟩)
+          exact ⟨g'', List.mem_cons_of_mem _ h1, h2⟩
+
+theorem addTo_key {ks : List CClass} {c : Char} : ∀ {gs : List (List Bool × List Char)},
+    (∀ g ∈ gs, ∀ x ∈ g.2, ks.map (·.test x) = g.1) →
+    ∀ g ∈ addTo (ks.map (·.test c)) c gs, ∀ x ∈ g.2, ks.map (·.test x) = g.1
+  | [], _, g, hg, x, hx => by
+    simp only [addTo, List.mem_singleton] at hg
+    subst hg
+    rw [List.mem_singleton.mp hx]
+  | g0 :: gs, h, g, hg, x, hx => by
+    simp only [addTo] at hg
+    split at hg
+    · rename_i hk
+      rcases List.mem_cons.mp hg with rfl | hg
+      · rcases List.mem_cons.mp hx with rfl | hx
+        · rfl
+        · rw [h g0 (List.mem_cons_self ..) x hx, hk]
+      · exact h g (List.mem_cons_of_mem _ hg) x hx
+    · rcases List.mem_cons.mp hg with rfl | hg
+      · exact h g (List.mem_cons_self ..) x hx
+      · exact addTo_key (fun g' hg' => h g' (List.mem_cons_of_mem _ hg')) g hg x hx
+
+theorem groups_mem {ks : List CClass} : ∀ {cs : List Char} {c : Char}, c ∈ cs →
+    ∃ g ∈ groups ks cs, c ∈ g.2
+  | _ :: _, _, h => addTo_mem ((List.mem_cons.mp h).imp id groups_mem)
+
+theorem groups_key {ks : List CClass} : ∀ {cs : List Char}, ∀ g ∈ groups ks cs, ∀ x ∈ g.2,
+    ks.map (·.test x) = g.1
+  | [], g, hg, _, _ => by simp [groups] at hg
+  | _ :: _, g, hg, x, hx => addTo_key groups_key g hg x hx
+
+/-- Characters of one group have the same derivative. -/
+theorem deriv_group {r : Regex} {cs : List Char} {g : List Bool × List Char}
+    (hg : g ∈ groups r.firsts.eraseDups cs) {x y : Char} (hx : x ∈ g.2) (hy : y ∈ g.2) :
+    r.deriv x = r.deriv y := by
+  have h := (groups_key g hg x hx).trans (groups_key g hg y hy).symm
+  exact deriv_congr fun k hk => List.map_inj_left.mp h k (List.mem_eraseDups.mpr hk)
 
 /-! ## Notation -/
 

@@ -71,7 +71,7 @@ theorem columns_accepts : ∀ {r : List Char} {rs : List (List Char)}, r ∈ rs 
     simp only [columns, List.length_cons]
     refine accepts_seq_of (u := [c]) _ (accepts_cls ?_)
       (columns_accepts (List.mem_map.mpr ⟨c :: r, h, rfl⟩))
-    simp only [CClass.test, List.contains_iff_mem, List.mem_eraseDups, List.mem_flatMap]
+    simp only [CClass.test, hasChar_eq, List.contains_iff_mem, List.mem_eraseDups, List.mem_flatMap]
     exact ⟨c :: r, h, by simp⟩
 
 /-- An expression that matches the texts `rs`: `columns` for each length. -/
@@ -212,10 +212,10 @@ an escape. -/
 def classWith (x : Esc → Regex) (k : Codec) : CClass → Regex
   | .oneOf cs => Regex.oneOfTexts (cs.map k.apply)
   | .noneOf cs =>
-    let texts := Regex.oneOfTexts (k.keyTexts fun c => !cs.contains c)
+    let texts := Regex.oneOfTexts (k.keyTexts fun c => !hasChar cs c)
     if k.hi then
       match k.escOf with
-      | some e => .mkAlt (.cls (.oneOf (asciiChars.filter fun c => !(cs ++ k.keys).contains c)))
+      | some e => .mkAlt (.cls (.oneOf (asciiChars.filter fun c => !hasChar (cs ++ k.keys) c)))
           (.alt (x e) texts)
       | none => .all
     else .mkAlt (.cls (.noneOf (cs ++ k.keys))) texts
@@ -226,14 +226,14 @@ def classImage (k : Codec) (cl : CClass) : Regex := k.classWith (fun e => .plus 
 theorem classImage_accepts (k : Codec) : ∀ {cl : CClass} {c : Char}, cl.test c = true →
     (k.classImage cl).accepts (k.apply c) = true
   | .oneOf cs, c, h => by
-    simp only [CClass.test, List.contains_iff_mem] at h
+    simp only [CClass.test, hasChar_eq, List.contains_iff_mem] at h
     exact Regex.oneOfTexts_accepts (List.mem_map.mpr ⟨c, h, rfl⟩)
   | .noneOf cs, c, h => by
-    simp only [CClass.test] at h
+    simp only [CClass.test, hasChar_eq] at h
     have hcs : c ∉ cs := by simpa using h
     simp only [classImage, classWith]
     by_cases hc : c ∈ k.keys
-    · have := Regex.oneOfTexts_accepts (mem_keyTexts (p := fun c => !cs.contains c) hc h)
+    · have := Regex.oneOfTexts_accepts (mem_keyTexts (p := fun c => !hasChar cs c) hc (by simpa using h))
       split
       · split
         · rw [Regex.accepts_mkAlt, Regex.accepts_alt_right _ this, Bool.or_true]
@@ -246,7 +246,7 @@ theorem classImage_accepts (k : Codec) : ∀ {cl : CClass} {c : Char}, cl.test c
           rw [Regex.accepts_mkAlt]
           by_cases hlo : c.toNat < 0x80
           · rw [(uniform k hc (.inr hlo)).1, Regex.accepts_cls, Bool.true_or]
-            simp only [CClass.test, List.contains_iff_mem]
+            simp only [CClass.test, hasChar_eq, List.contains_iff_mem]
             exact List.mem_filter.mpr ⟨mem_asciiChars hlo, by simpa using hn⟩
           · rw [(escOf_spec he hc (by omega)).1, Regex.accepts_alt_left _ (text_accepts e c),
               Bool.or_true]

@@ -330,8 +330,7 @@ lake exe check --kernel MyModel # also checks proofs and counterexamples in the 
 ```
 
 Use `--kernel` for the final run: proofs and counterexamples then rest on the kernel,
-not on the compiled checker (seconds per site; a few GB of memory for the larger
-blocks), and the report gives each as a theorem. A verdict the kernel does not confirm
+not on the compiled checker (seconds per site, usually 1 to 2 GB of memory), and the report gives each as a theorem. A verdict the kernel does not confirm
 is reported as not proved. Usually the compiled code and the definitions differ (an
 `implemented_by` in the model): remove it. For a counterexample it can also mean that
 the tokens differ only in what the consumer's parser makes of them (`normalize`):
