@@ -38,6 +38,7 @@ structure SState (σ : Type) where
   dflt : SAct σ
   atEnd : EndAct := .close []
   hole : Bool := true
+  nestOnly : Option String := none
 
 /-- Shorthands for rules. -/
 def SAct.keep (next : σ) : SAct σ := .go [] .keep next
@@ -62,6 +63,7 @@ def SState.toState (ix : σ → Nat) (s : SState σ) : StateD where
   dflt := s.dflt.toAct ix
   atEnd := s.atEnd
   hole := s.hole
+  nestOnly := s.nestOnly
 
 /-- `build`, with the hash map. -/
 def buildFast {σ : Type} [BEq σ] [Hashable σ] (name : String) (all : List σ) (init : σ) (f : σ → SState σ) : Desc :=

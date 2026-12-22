@@ -38,7 +38,7 @@ def substs : Core.Codec → List (Char × Char)
   | .table t => t.subst
   | .comp i o => substs i ++ o.subst
   | .after k o => substs k ++ substs o
-  | .uescape t => t.subst
+  | .esc _ t => t.subst
 
 /-- The result for one site. -/
 structure Report where

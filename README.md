@@ -20,7 +20,8 @@ Status (design version 2, see `docs/design.md` §14):
   `proved` verdict means the statement above, and `SiteSpec.sound_of_isProved`
   gives it as a theorem checked by the kernel (`decide +kernel`);
 - building blocks (`LangSec/Fmt/Blocks*.lean`): PostgreSQL and MySQL, `sh -c`
-  command lines, HTML, JSON (`json.loads`, `JSON.parse`), coreutils lines and NUL
+  command lines, HTML, JSON (`json.loads`, `JSON.parse`), URLs (also nested in
+  HTML `href`/`src`), coreutils lines and NUL
   records, Python `split`, `splitlines` and `csv.reader`, Java `split`, with the
   encoders of the same runtimes and libraries. A block is a pushdown automaton:
   nested comments and JSON nest to any depth;
@@ -121,7 +122,8 @@ language) and `.opaque guard "reason"`. Guards: `.table t` (a replacement table;
 characters it replaces rather than escapes go in `subst`), `.regex r` (a
 validator), `.branches [...]` (an encoder that chooses the spelling by the value,
 such as CSV quoting or `shlex.quote`; a branch's codec `.uescape t` writes the
-characters outside ASCII as `\u` escapes, as `json.dumps` does), `.raw`. A consumer that matches no
+characters outside ASCII as `\u` escapes, as `json.dumps` does, `.pescape t` as UTF-8
+percent escapes, as URL encoders do), `.raw`. A consumer that matches no
 building block is written as a `Fmt.Desc.Desc`, a small state machine with a
 stack for nesting; see
 `vlsReader` in `LangSec/Examples/AdHoc.lean`. The skill
@@ -152,8 +154,9 @@ way (`lake exe difftest --consumer Module Decl -- command`, answers
 
 The proofs are about the building blocks, so CI compares each with what it models:
 
-- `scripts/test-blocks.sh`: the coreutils, Python, Java and JSON blocks against
-  Python, Java, Node, `wc -l` and `ls` (`lake exe block-cases`);
+- `scripts/test-blocks.sh`: the coreutils, Python, Java, JSON and URL blocks and
+  their encoders against Python (`urllib.parse` for URLs), Java, Node (its WHATWG
+  `URL`), `wc -l` and `ls` (`lake exe block-cases`);
 - `scripts/test-shells.sh`: the shell block against dash and bash;
 - `scripts/test-html.sh`: the HTML block against html5lib (`pip install html5lib`);
 - `scripts/test-databases.sh`: the SQL blocks against PostgreSQL and MySQL (below);

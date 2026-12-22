@@ -116,6 +116,55 @@ theorem decodeU8_pair {m : Nat} (hm : m < 0x100000) :
       0x10000 + m := by omega
   simp only [this, and_self, ↓reduceIte, e]
 
+/-! ## Percent escapes -/
+
+/-- Hex digits in pairs, to bytes. -/
+def hexBytes? : List Char → Option (List Nat)
+  | [] => some []
+  | [_] => none
+  | a :: b :: rest =>
+    match hexVal? a, hexVal? b, hexBytes? rest with
+    | some x, some y, some r => some ((16 * x + y) :: r)
+    | _, _, _ => none
+
+/-- A continuation byte of UTF-8. -/
+def cont (b : Nat) : Prop := 0x80 ≤ b ∧ b < 0xC0
+
+instance (b : Nat) : Decidable (cont b) := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- The code point that the UTF-8 bytes stand for, if they are one well-formed sequence
+(no overlong form, no surrogate, nothing beyond U+10FFFF). -/
+def utf8Decode? : List Nat → Option Nat
+  | [b] => if b < 0x80 then some b else none
+  | [b1, b2] =>
+    if 0xC2 ≤ b1 ∧ b1 < 0xE0 ∧ cont b2 then some ((b1 - 0xC0) * 64 + (b2 - 0x80)) else none
+  | [b1, b2, b3] =>
+    let n := (b1 - 0xE0) * 4096 + (b2 - 0x80) * 64 + (b3 - 0x80)
+    if 0xE0 ≤ b1 ∧ b1 < 0xF0 ∧ cont b2 ∧ cont b3 ∧ 0x800 ≤ n ∧ (n < 0xD800 ∨ 0xDFFF < n) then
+      some n else none
+  | [b1, b2, b3, b4] =>
+    let n := (b1 - 0xF0) * 262144 + (b2 - 0x80) * 4096 + (b3 - 0x80) * 64 + (b4 - 0x80)
+    if 0xF0 ≤ b1 ∧ b1 < 0xF5 ∧ cont b2 ∧ cont b3 ∧ cont b4 ∧ 0x10000 ≤ n ∧ n < 0x110000 then
+      some n else none
+  | _ => none
+
+/-- `%XX...`, the hex digits of one UTF-8 sequence (either case): the character. -/
+def decodePct (cs : List Char) : Option (List Char) :=
+  match hexBytes? cs with
+  | some bs => (utf8Decode? bs).map fun n => [Char.ofNat n]
+  | none => none
+
+theorem hexVal?_upper : ∀ d < 16, hexVal? (hexDigitUpper d) = some d := by decide
+
+theorem hexBytes?_cons {b : Nat} (hb : b < 256) (rest : List Char) :
+    hexBytes? (hexDigitUpper (b / 16 % 16) :: hexDigitUpper (b % 16) :: rest) =
+      (hexBytes? rest).map (b :: ·) := by
+  have h1 := hexVal?_upper (b / 16 % 16) (Nat.mod_lt _ (by omega))
+  have h2 := hexVal?_upper (b % 16) (Nat.mod_lt _ (by omega))
+  have e : 16 * (b / 16 % 16) + b % 16 = b := by omega
+  simp only [hexBytes?, h1, h2]
+  cases hexBytes? rest <;> simp [e]
+
 structure Tok where
   kind : String
   text : List Char
@@ -141,6 +190,9 @@ inductive Out where
   /-- A surrogate pair `\uD8xx\uDCxx` ends with this hex digit, the buffer holds the
   other seven: the character above U+FFFF (`decodeU8`). -/
   | flushU2
+  /-- A percent escape `%XX`, or a UTF-8 sequence of them, ends with this hex digit; the
+  buffer holds the other hex digits: the character (`decodePct`). -/
+  | flushP
   deriving Repr, DecidableEq
 
 inductive Act where
@@ -169,6 +221,9 @@ structure StateD where
   dflt : Act
   atEnd : EndAct := .close []
   hole : Bool := true
+  /-- A value that starts here must be the text of a nested site (`Part.nest`): why
+(the value would be all of a URL in an HTML attribute). -/
+  nestOnly : Option String := none
   deriving Repr
 
 /-- A format description. -/
@@ -242,6 +297,7 @@ def outStep : Out → Char → List Char → Option (List Char × List Char)
     ((D.decoders.getD dec fun _ => none) (c :: b).reverse).map fun t => (t.reverse, [])
   | .flushU, c, b => (decodeU4 (c :: b).reverse).map fun t => (t.reverse, [])
   | .flushU2, c, b => (decodeU8 (c :: b).reverse).map fun t => (t.reverse, [])
+  | .flushP, c, b => (decodePct (c :: b).reverse).map fun t => (t.reverse, [])
 
 /-- Go on with `out` to `next` and stack `stk`, emitting `toks`. -/
 def goTo (m : Mode) (c : Char) (toks : List Tok) (out : Out) (next : Nat) (stk : List Nat) :
@@ -583,21 +639,261 @@ theorem uescOk_sound {q : Nat} (h : D.uescOk q = true) (c : Char) (hc : 0x80 ≤
       (hhex _ (Nat.mod_lt _ (by omega))) (hhex _ (Nat.mod_lt _ (by omega))), hdec]
     rfl
 
-/-- Sub-modes in which escapes of characters outside ASCII are read back. -/
-def uesc (s : S) : Option S := if s.2 = [] ∧ D.uescOk s.1 = true then some s else none
+/-! ## Percent escapes of characters outside ASCII -/
 
-theorem uesc_ok {s s' : S} (h : D.uesc s = some s') (c : Char) (hc : 0x80 ≤ c.toNat) :
-    runSub D.sub s (uEscape c) = some (s', [c]) := by
-  unfold uesc at h
-  split at h
-  · rename_i hh
-    simp only [Option.some.injEq] at h
-    subst h
-    obtain ⟨q, b⟩ := s
-    simp only at hh
-    obtain ⟨rfl, hq⟩ := hh
-    exact D.uescOk_sound hq c hc
+/-- One step of an escape: a fixed character (dropped) or a digit from a class
+(buffered). -/
+inductive Pat where
+  | lit (c : Char)
+  | cls (cl : List Char)
+
+/-- The characters match the steps. -/
+def Pat.Matches : List Pat → List Char → Prop
+  | [], [] => True
+  | .lit c :: ps, x :: xs => x = c ∧ Matches ps xs
+  | .cls cl :: ps, x :: xs => x ∈ cl ∧ Matches ps xs
+  | _, _ => False
+
+/-- The buffered characters of a matching text, in order. -/
+def Pat.buffered : List Pat → List Char → List Char
+  | .cls _ :: ps, x :: xs => x :: buffered ps xs
+  | .lit _ :: ps, _ :: xs => buffered ps xs
+  | _, _ => []
+
+/-- The state after the steps, from state `q` with `n` characters in the buffer. -/
+def walk (q n : Nat) : List Pat → Option Nat
+  | [] => some q
+  | .lit c :: ps => (D.dropStep q c).bind fun q' => walk q' n ps
+  | .cls cl :: ps => (D.bufStep q n cl).bind fun q' => walk q' (n + 1) ps
+
+theorem walk_sound : ∀ (ps : List Pat) {q n q' : Nat} {xs b : List Char},
+    D.walk q n ps = some q' → Pat.Matches ps xs → b.length = n →
+    runSub D.sub (q, b) xs = some ((q', (Pat.buffered ps xs).reverse ++ b), [])
+  | [], q, n, q', xs, b, h, hm, _ => by
+    cases xs with
+    | nil =>
+      simp only [walk, Option.some.injEq] at h
+      subst h
+      rfl
+    | cons => simp [Pat.Matches] at hm
+  | .lit c :: ps, q, n, q', xs, b, h, hm, hb => by
+    cases xs with
+    | nil => simp [Pat.Matches] at hm
+    | cons x xs =>
+      simp only [Pat.Matches] at hm
+      obtain ⟨rfl, hm⟩ := hm
+      simp only [walk] at h
+      cases hd : D.dropStep q x with
+      | none => simp [hd] at h
+      | some q1 =>
+        simp only [hd, Option.bind_some] at h
+        rw [runSub_cons_of _ (D.sub_of_dropStep hd b), walk_sound ps h hm hb]
+        simp [Pat.buffered]
+  | .cls cl :: ps, q, n, q', xs, b, h, hm, hb => by
+    cases xs with
+    | nil => simp [Pat.Matches] at hm
+    | cons x xs =>
+      simp only [Pat.Matches] at hm
+      obtain ⟨hx, hm⟩ := hm
+      simp only [walk] at h
+      cases hd : D.bufStep q n cl with
+      | none => simp [hd] at h
+      | some q1 =>
+        simp only [hd, Option.bind_some] at h
+        have hb' : (x :: b).length = n + 1 := by simp [hb]
+        rw [runSub_cons_of _ (D.sub_of_bufStep hd hx hb), walk_sound ps h hm hb']
+        simp [Pat.buffered]
+
+theorem runSub_append_of {S : Type} {sub : S → Char → Option (S × List Char)} :
+    ∀ {s s' : S} {xs : List Char}, runSub sub s xs = some (s', []) →
+    ∀ ys, runSub sub s (xs ++ ys) = runSub sub s' ys
+  | s, s', [], h, ys => by
+    simp only [runSub, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    rfl
+  | s, s', x :: xs, h, ys => by
+    simp only [runSub] at h
+    split at h
+    · contradiction
+    · rename_i s1 δ hs
+      split at h
+      · contradiction
+      · rename_i s2 out hr
+        simp only [Option.some.injEq, Prod.mk.injEq, List.append_eq_nil_iff] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        rw [List.cons_append, runSub_cons_of _ hs, runSub_append_of hr ys]
+        cases runSub sub s2 ys <;> simp
+
+def hexCD : List Char := "CD".toList
+def hex89AB : List Char := "89AB".toList
+
+/-- The steps of the UTF-8 percent escapes of characters outside ASCII, without the
+last hex digit: two, three and four bytes. -/
+def pctPats : List (List Pat) :=
+  [[.lit '%', .cls hexCD, .cls hexUpper, .lit '%', .cls hex89AB],
+   [.lit '%', .cls ['E'], .cls hexUpper, .lit '%', .cls hex89AB, .cls hexUpper,
+    .lit '%', .cls hex89AB],
+   [.lit '%', .cls ['F'], .cls hexUpper, .lit '%', .cls hex89AB, .cls hexUpper,
+    .lit '%', .cls hex89AB, .cls hexUpper, .lit '%', .cls hex89AB]]
+
+/-- In state `q` (with an empty escape buffer), the percent escapes URL encoders write
+for characters outside ASCII (`pctEscape`) are read back as the characters, and the
+lexer goes on in state `t`. -/
+def pctOk (q t : Nat) : Bool :=
+  pctPats.all fun ps =>
+    match D.walk q 0 ps with
+    | some q' => D.flushOk q' hexUpper .flushP t
+    | none => false
+
+/-- The state after a percent escape from `q`, as the first escape's last digit says
+(not trusted: `pctOk` checks it). -/
+def pctTarget (q : Nat) : Option Nat :=
+  match pctPats.head?.bind (D.walk q 0) with
+  | some q' =>
+    match D.act q' '0' with
+    | .go [] .flushP t => some t
+    | _ => none
+  | none => none
+
+theorem pctOk_run {q t : Nat} {ps : List Pat} (h : D.pctOk q t = true) (hp : ps ∈ pctPats)
+    {xs : List Char} (hm : Pat.Matches ps xs) {d : Char} (hd : d ∈ hexUpper) :
+    runSub D.sub (q, []) (xs ++ [d]) =
+      (decodePct (Pat.buffered ps xs ++ [d])).map fun r => ((t, []), r.reverse) := by
+  have hps := List.all_eq_true.mp h ps hp
+  split at hps
+  · rename_i q' hw
+    rw [runSub_append_of (D.walk_sound ps hw hm rfl)]
+    simp only [runSub, D.sub_of_flushOk hps hd, outStep, List.append_nil, List.reverse_cons,
+      List.reverse_reverse]
+    cases decodePct (Pat.buffered ps xs ++ [d]) <;> simp
   · contradiction
+
+theorem hexDigitUpper_mem : ∀ d < 16, hexDigitUpper d ∈ hexUpper := by decide
+theorem hexDigitUpper_CD : ∀ d < 14, 12 ≤ d → hexDigitUpper d ∈ hexCD := by decide
+theorem hexDigitUpper_89AB : ∀ d < 12, 8 ≤ d → hexDigitUpper d ∈ hex89AB := by decide
+
+/-- **`pctOk` is sound**: in such a state, the percent escape of every character outside
+ASCII is read back as the character, and the lexer is back in the state. -/
+theorem pctOk_sound {q t : Nat} (h : D.pctOk q t = true) (c : Char) (hc : 0x80 ≤ c.toNat) :
+    runSub D.sub (q, []) (pctEscape c) = some ((t, []), [c]) := by
+  have hv : c.toNat < 0xd800 ∨ (0xdfff < c.toNat ∧ c.toNat < 0x110000) := c.valid
+  have hhex := fun d (hd : d < 16) => hexDigitUpper_mem d hd
+  have hcont := fun d (h1 : d < 12) (h2 : 8 ≤ d) => hexDigitUpper_89AB d h1 h2
+  have hE : hexDigitUpper 14 = 'E' := by decide
+  have hF : hexDigitUpper 15 = 'F' := by decide
+  have hof : Char.ofNat c.toNat = c := Char.ofNat_toNat c
+  generalize hn : c.toNat = n at hv hc hof
+  have hnc : ¬ n < 0x80 := by omega
+  by_cases h2 : n < 0x800
+  · have e : pctEscape c = ['%', hexDigitUpper ((0xC0 + n / 64) / 16 % 16),
+        hexDigitUpper ((0xC0 + n / 64) % 16), '%', hexDigitUpper ((0x80 + n % 64) / 16 % 16)] ++
+        [hexDigitUpper ((0x80 + n % 64) % 16)] := by
+      simp [pctEscape, utf8Bytes, hn, hnc, h2, pctByte]
+    have hm : Pat.Matches [.lit '%', .cls hexCD, .cls hexUpper, .lit '%', .cls hex89AB]
+        ['%', hexDigitUpper ((0xC0 + n / 64) / 16 % 16), hexDigitUpper ((0xC0 + n / 64) % 16), '%',
+          hexDigitUpper ((0x80 + n % 64) / 16 % 16)] := by
+      simp only [Pat.Matches, true_and, and_true]
+      exact ⟨hexDigitUpper_CD _ (by omega) (by omega), hhex _ (by omega), hcont _ (by omega) (by omega)⟩
+    rw [e, D.pctOk_run h (by simp [pctPats]) hm (hhex _ (by omega))]
+    simp only [Pat.buffered, List.cons_append, List.nil_append, decodePct,
+      hexBytes?_cons (b := 0xC0 + n / 64) (by omega), hexBytes?_cons (b := 0x80 + n % 64) (by omega)]
+    simp only [hexBytes?, Option.map_some, utf8Decode?, cont]
+    have : 0xC2 ≤ 0xC0 + n / 64 ∧ 0xC0 + n / 64 < 0xE0 ∧ 0x80 ≤ 0x80 + n % 64 ∧ 0x80 + n % 64 < 0xC0 := by
+      omega
+    simp [this]
+    rw [show n / 64 * 64 + n % 64 = n by omega, hof]
+  by_cases h3 : n < 0x10000
+  · have e : pctEscape c = ['%', hexDigitUpper ((0xE0 + n / 4096) / 16 % 16),
+        hexDigitUpper ((0xE0 + n / 4096) % 16), '%', hexDigitUpper ((0x80 + n / 64 % 64) / 16 % 16),
+        hexDigitUpper ((0x80 + n / 64 % 64) % 16), '%', hexDigitUpper ((0x80 + n % 64) / 16 % 16)] ++
+        [hexDigitUpper ((0x80 + n % 64) % 16)] := by
+      simp [pctEscape, utf8Bytes, hn, hnc, h2, h3, pctByte]
+    have d1 : (0xE0 + n / 4096) / 16 % 16 = 14 := by omega
+    have hm : Pat.Matches [.lit '%', .cls ['E'], .cls hexUpper, .lit '%', .cls hex89AB, .cls hexUpper,
+          .lit '%', .cls hex89AB]
+        ['%', hexDigitUpper ((0xE0 + n / 4096) / 16 % 16), hexDigitUpper ((0xE0 + n / 4096) % 16), '%',
+          hexDigitUpper ((0x80 + n / 64 % 64) / 16 % 16), hexDigitUpper ((0x80 + n / 64 % 64) % 16), '%',
+          hexDigitUpper ((0x80 + n % 64) / 16 % 16)] := by
+      simp only [Pat.Matches, true_and, and_true, d1, hE, List.mem_singleton]
+      exact ⟨hhex _ (by omega), hcont _ (by omega) (by omega), hhex _ (by omega),
+        hcont _ (by omega) (by omega)⟩
+    rw [e, D.pctOk_run h (by simp [pctPats]) hm (hhex _ (by omega))]
+    simp only [Pat.buffered, List.cons_append, List.nil_append, decodePct,
+      hexBytes?_cons (b := 0xE0 + n / 4096) (by omega),
+      hexBytes?_cons (b := 0x80 + n / 64 % 64) (by omega), hexBytes?_cons (b := 0x80 + n % 64) (by omega)]
+    simp only [hexBytes?, Option.map_some, utf8Decode?, cont]
+    have e2 : (0xE0 + n / 4096 - 0xE0) * 4096 + (0x80 + n / 64 % 64 - 0x80) * 64 +
+        (0x80 + n % 64 - 0x80) = n := by omega
+    have : 0xE0 ≤ 0xE0 + n / 4096 ∧ 0xE0 + n / 4096 < 0xF0 ∧
+        (0x80 ≤ 0x80 + n / 64 % 64 ∧ 0x80 + n / 64 % 64 < 0xC0) ∧
+        (0x80 ≤ 0x80 + n % 64 ∧ 0x80 + n % 64 < 0xC0) ∧ 0x800 ≤ n ∧ (n < 0xD800 ∨ 0xDFFF < n) := by
+      omega
+    simp only [e2]
+    simp [this, hof]
+  · have e : pctEscape c = ['%', hexDigitUpper ((0xF0 + n / 262144) / 16 % 16),
+        hexDigitUpper ((0xF0 + n / 262144) % 16), '%', hexDigitUpper ((0x80 + n / 4096 % 64) / 16 % 16),
+        hexDigitUpper ((0x80 + n / 4096 % 64) % 16), '%', hexDigitUpper ((0x80 + n / 64 % 64) / 16 % 16),
+        hexDigitUpper ((0x80 + n / 64 % 64) % 16), '%', hexDigitUpper ((0x80 + n % 64) / 16 % 16)] ++
+        [hexDigitUpper ((0x80 + n % 64) % 16)] := by
+      simp [pctEscape, utf8Bytes, hn, hnc, h2, h3, pctByte]
+    have d1 : (0xF0 + n / 262144) / 16 % 16 = 15 := by omega
+    have hm : Pat.Matches [.lit '%', .cls ['F'], .cls hexUpper, .lit '%', .cls hex89AB, .cls hexUpper,
+          .lit '%', .cls hex89AB, .cls hexUpper, .lit '%', .cls hex89AB]
+        ['%', hexDigitUpper ((0xF0 + n / 262144) / 16 % 16), hexDigitUpper ((0xF0 + n / 262144) % 16),
+          '%', hexDigitUpper ((0x80 + n / 4096 % 64) / 16 % 16), hexDigitUpper ((0x80 + n / 4096 % 64) % 16),
+          '%', hexDigitUpper ((0x80 + n / 64 % 64) / 16 % 16), hexDigitUpper ((0x80 + n / 64 % 64) % 16),
+          '%', hexDigitUpper ((0x80 + n % 64) / 16 % 16)] := by
+      simp only [Pat.Matches, true_and, and_true, d1, hF, List.mem_singleton]
+      exact ⟨hhex _ (by omega), hcont _ (by omega) (by omega), hhex _ (by omega),
+        hcont _ (by omega) (by omega), hhex _ (by omega), hcont _ (by omega) (by omega)⟩
+    rw [e, D.pctOk_run h (by simp [pctPats]) hm (hhex _ (by omega))]
+    simp only [Pat.buffered, List.cons_append, List.nil_append, decodePct,
+      hexBytes?_cons (b := 0xF0 + n / 262144) (by omega),
+      hexBytes?_cons (b := 0x80 + n / 4096 % 64) (by omega),
+      hexBytes?_cons (b := 0x80 + n / 64 % 64) (by omega), hexBytes?_cons (b := 0x80 + n % 64) (by omega)]
+    simp only [hexBytes?, Option.map_some, utf8Decode?, cont]
+    have e2 : (0xF0 + n / 262144 - 0xF0) * 262144 + (0x80 + n / 4096 % 64 - 0x80) * 4096 +
+        (0x80 + n / 64 % 64 - 0x80) * 64 + (0x80 + n % 64 - 0x80) = n := by omega
+    have : 0xF0 ≤ 0xF0 + n / 262144 ∧ 0xF0 + n / 262144 < 0xF5 ∧
+        (0x80 ≤ 0x80 + n / 4096 % 64 ∧ 0x80 + n / 4096 % 64 < 0xC0) ∧
+        (0x80 ≤ 0x80 + n / 64 % 64 ∧ 0x80 + n / 64 % 64 < 0xC0) ∧
+        (0x80 ≤ 0x80 + n % 64 ∧ 0x80 + n % 64 < 0xC0) ∧ 0x10000 ≤ n ∧ n < 0x110000 := by
+      omega
+    simp only [e2]
+    simp [this, hof]
+
+/-- Sub-modes in which escapes of characters outside ASCII are read back. -/
+def uesc : Esc → S → Option S
+  | .u, s => if s.2 = [] ∧ D.uescOk s.1 = true then some s else none
+  | .pct, s =>
+    match D.pctTarget s.1 with
+    | some t => if s.2 = [] ∧ D.pctOk s.1 t = true then some (t, []) else none
+    | none => none
+
+theorem uesc_ok {e : Esc} {s s' : S} (h : D.uesc e s = some s') (c : Char) (hc : 0x80 ≤ c.toNat) :
+    runSub D.sub s (e.text c) = some (s', [c]) := by
+  obtain ⟨q, b⟩ := s
+  cases e with
+  | u =>
+    simp only [uesc] at h
+    split at h
+    · rename_i hh
+      simp only [Option.some.injEq] at h
+      subst h
+      obtain ⟨rfl, hq⟩ := hh
+      exact D.uescOk_sound hq c hc
+    · contradiction
+  | pct =>
+    simp only [uesc] at h
+    split at h
+    · split at h
+      · rename_i hh
+        simp only [Option.some.injEq] at h
+        subst h
+        obtain ⟨rfl, hq⟩ := hh
+        exact D.pctOk_sound hq c hc
+      · contradiction
+    · contradiction
 
 def context : Context D.lexer where
   S := S
@@ -733,6 +1029,7 @@ def format : Format where
   shape t := (t : Tok).kind
   nested k := k.bind fun kind => (D.nested.find? (·.1 == kind)).map (·.2)
   code k := k.any D.code.contains
+  nestOnly s := (D.st s.1).nestOnly
 
 /-! ## Texts that cover the description (for tests; not trusted) -/
 

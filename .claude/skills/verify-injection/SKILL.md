@@ -90,6 +90,7 @@ Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
 | `sh -c` command line (POSIX sh; dash and bash agree on it) | `Blocks.Sh.command` |
 | an HTML document or fragment (HTML5 tokenizer) | `Blocks.Html.document` |
 | JSON: Python `json.loads`, JavaScript `JSON.parse` | `Blocks.Json.document` |
+| a URL (a request URL; inside `href`/`src` as a nested site, see below) | `Blocks.Url.ref` |
 | lines (`wc -l`, `while read -r`) | `Blocks.Coreutils.lines` |
 | NUL-terminated records (`find -print0`, `xargs -0`) | `Blocks.Coreutils.nulRecords` |
 | Python `s.split(c)`, `s.split()`, `s.splitlines()` | `Blocks.Py.split c`, `Blocks.Py.splitWs`, `Blocks.Py.splitlines` |
@@ -118,6 +119,12 @@ not model. Then test it against the real reader (step 4). Only deterministic,
 context-free readers fit; for anything beyond that (length prefixes,
 here-documents, backreferences), report *not supported*.
 
+A URL in an HTML attribute is a nested site of the whole attribute value:
+`"<a href=\"" + html.escape("/search?q=" + quote_plus(q)) + "\">"` is
+`["<a href=\"", .nest Blocks.Url.ref.format ["/search?q=", .hole Blocks.Url.pyQuotePlus]
+Blocks.Html.htmlEscape, "\">"]`. Without URL encoding inside, model the inner hole
+as `.raw`: the URL block then finds `..`, `/`, `&` or `javascript:`.
+
 Normalisations *after* the split (`strip`, `lower`, `int`) are not part of the
 consumer: they cannot change the structure. Mention them in the report. A
 normalisation *before* the split (`line.strip().split(",")`) is part of it.
@@ -130,7 +137,7 @@ normalisation *before* the split (`line.strip().split(",")`) is part of it.
 | a value | `.hole g` |
 | `sep.join(items)` | `.join sep [body]`, with `(nonEmpty := true)` only if the code guarantees a non-empty list |
 | one item plus a terminator per element (`for x: out += x + "\n"`) | `.terminated sep [body]` |
-| a value that is itself text of another language (a CSV record in a log line, a command for `ssh`, a URL in `href`) | `.nest innerFmt [innerParts] g`, where `g` is the outer encoder |
+| a value that is itself text of another language (a CSV record in a log line, a command for `ssh`, a URL in `href`) | `.nest innerFmt [innerParts] g`, where `g` is the outer encoder; the nested site is all of the token's content (put constant text of the token into `innerParts`) |
 | a value passed on to a consumer you cannot see, after a deliberate review | `.opaque g "<reason>"` |
 
 ### The guards
@@ -165,6 +172,10 @@ Ready-made guards for common library functions:
   `Blocks.Json.jsStringify` (`JSON.stringify(s)`), `Blocks.Json.escapeInString` and
   `Blocks.Json.escapeInStringAscii` (the same escapes inside quotes of the constant
   text: `json.dumps(s)[1:-1]`), `Blocks.Json.integer` (`-?(0|[1-9][0-9]*)`);
+- URL: `Blocks.Url.encodeURIComponent`, `Blocks.Url.encodeURI`, `Blocks.Url.pyQuote`
+  (`urllib.parse.quote(s)`, which leaves `/`), `Blocks.Url.pyQuoteNoSafe`
+  (`quote(s, safe='')`), `Blocks.Url.pyQuotePlus` (`quote_plus`),
+  `Blocks.Url.javaUrlEncode` (`URLEncoder.encode(s, UTF_8)`);
 - ad hoc: `Blocks.Coreutils.lsB` (`ls -b`), `Blocks.Py.csvField` and
   `Blocks.Py.csvOnlyField` (`csv.writer`).
 
@@ -227,8 +238,10 @@ lake exe check MyModel          # or: lake exe check --json MyModel
     with a value that cannot break out is still not data), the command name in a
     shell, a script, `style` or event handler in HTML, a URL attribute whose
     scheme is not fixed by constant text before the hole (`href="` + value can
-    be `javascript:`; `href="/users/` + value cannot). For a hole that chooses
-    between names, write one fixed text per allowed name instead;
+    be `javascript:`; `href="/users/` + value cannot, but then only the HTML is
+    checked: model the whole URL with `.nest Blocks.Url.ref.format` to check the
+    URL too). For a hole that chooses between names, write one fixed text per
+    allowed name instead;
   - two holes in one token;
   - an empty list that cannot be told apart from a list with one empty item
     (`[]` and `[""]` give the same text): declare `nonEmpty` only if the code

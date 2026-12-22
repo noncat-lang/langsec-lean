@@ -110,6 +110,14 @@ def cronOpaqueData : SiteSpec where
   fmt := cronLineData.format
   parts := ["0 * * * * ", .opaque cronCmd "the job runner is reviewed separately", "\n"]
 
+/-- Constant text in the token of a nested site: the inner text is not all of the
+argument (`x` comes first), so the nested site does not say what the remote shell reads. -/
+def sshPrefixed : SiteSpec where
+  name := "ssh, constant text before the remote command in the same word"
+  fmt := shell
+  parts := ["ssh host x", .nest shell ["ls -l ", .hole shlexQuote] shlexQuote]
+
+#guard status sshPrefixed == "not-proved"
 #guard status cronOpaqueData == "proved"
 #guard status sshQuoted == "proved"
 #guard status sshInnerRaw == "counterexample"

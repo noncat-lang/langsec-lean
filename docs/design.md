@@ -285,17 +285,24 @@ characters); the leaf then holds the value with these replacements.
 
 A table lists finitely many characters. Python's `json.dumps(s)` (the default
 `ensure_ascii=True`) writes *every* character outside ASCII as an escape
-(`\u00e9`, and a surrogate pair `\ud83d\ude00` above U+FFFF), which no table can
-list. The codec `uescape t` covers it: the table `t` for the characters it lists,
-the escape `Core.uEscape c` for every other character outside ASCII, read back as
-`c`. The check needs one fact from the context, for all such characters at once:
-`Context.uesc` names the sub-modes in which the lexer reads every escape back as
-its character (with a proof, `uesc_ok`). A description gets it from
-`Desc.uescOk`, which follows the escape through the state table one class of hex
-digits at a time and ends with the built-in decoders `Out.flushU` and
-`Out.flushU2`; `Desc.uescOk_sound` proves it once for every description. A
-consumer that does not decode such escapes (SQL) has no such sub-mode: the check
-fails as soon as a value may hold a character outside ASCII.
+(`\u00e9`, and a surrogate pair `\ud83d\ude00` above U+FFFF), and URL encoders
+(`encodeURIComponent`, `urllib.parse.quote`, `URLEncoder.encode`) write it as its
+UTF-8 bytes in percent escapes (`%C3%A9`); no table can list them. The codec
+`esc e t` covers both: the table `t` for the characters it lists, the escape
+`e.text c` (`Core.uEscape c` or `Core.pctEscape c`) for every other character
+outside ASCII, read back as `c` (`uescape t` and `pescape t` for short). The check
+needs one fact from the context, for all such characters at once: `Context.uesc e`
+names the sub-modes in which the lexer reads every escape back as its character,
+and the sub-mode after it (with a proof, `uesc_ok`). A description gets it from
+`Desc.uescOk` and `Desc.pctOk`, which follow the escape through the state table
+one class of hex digits at a time and end with the built-in decoders `Out.flushU`,
+`Out.flushU2` and `Out.flushP` (a UTF-8 sequence, strictly: no overlong form, no
+surrogate); `Desc.uescOk_sound` and `Desc.pctOk_sound` prove it once for every
+description. Seen through an outer layer (`after k o`, the inner site of a nest),
+the codec keeps its escape when the outer layer reads the escape's characters back
+as themselves (`Codec.escOf`, `escOf_spec`). A consumer that does not decode such
+escapes (SQL) has no such sub-mode: the check fails as soon as a value may hold a
+character outside ASCII.
 
 ### 6.2 Guarded alternatives
 
@@ -508,9 +515,25 @@ documents nested up to 200 deep. Of the texts the block rejects, `json.loads`
 accepts only the documented fail-closed cases: `NaN`, `±Infinity` and `\u`
 escapes of lone surrogates (a pair is read as its character). Examples: `LangSec/Examples/JsonSpecs.lean`.
 
+The URL block (`Blocks.Url.ref`, with the guards `encodeURIComponent`, `encodeURI`,
+`pyQuote`, `pyQuoteNoSafe`, `pyQuotePlus` and `javaUrlEncode`) reads a URL reference
+as browsers resolve it and servers read it: scheme, host, path segments (`.` and
+`..` as dot segments), query parameters (`+` as a space) and fragment, percent
+escapes decoded. In an HTML URL attribute a value that is all of the attribute's
+value must be a nested site of it (`Desc.nestOnly`): `<a href="` +
+`html.escape(url)` + `">` is *not proved*, the same with
+`Part.nest Url.ref.format ["/search?q=", .hole pyQuotePlus] htmlEscape` is proved,
+and `"/users/" + encodeURIComponent(name)` has the counterexample `..`. After
+constant text that fixes the scheme a plain value is allowed as before (the HTML
+is proved, the URL is not looked at). A nested site must be all of its token's
+content (any format). The block is compared in CI with Python's `urllib.parse`
+(all tokens) and Node's WHATWG `URL` (scheme and host), the encoders with Node,
+Python and Java. Examples: `LangSec/Examples/UrlSpecs.lean`.
+
 Verdicts can be checked by the kernel (§10): `LangSec/Examples/Kernel.lean` has a
 kernel-checked theorem `s.Sound` for a proved site of every building block (SQL
-for PostgreSQL and MySQL, `sh -c`, HTML, JSON) and for two ad hoc formats, and
+for PostgreSQL and MySQL, `sh -c`, HTML, JSON, URL, a URL nested in HTML) and for
+two ad hoc formats, and
 `tests/consumer` one from another project. Counterexample, not-proved and
 no-contract verdicts reduce in the kernel as well.
 
@@ -541,16 +564,24 @@ counterexample that the real system confirms:
 * **The catalogue is small**: coreutils lines and NUL records, Python `split`,
   `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`, JSON
   (`json.loads`, `JSON.parse`) with `json.dumps(s)`, `json.dumps(s,
-  ensure_ascii=False)` and `JSON.stringify`.
+  ensure_ascii=False)` and `JSON.stringify`, URLs with `encodeURIComponent`,
+  `encodeURI`, `quote`, `quote_plus` and `URLEncoder.encode`.
 * **Lossy layers in a nest** are supported when all branches of the outer guard
   share one codec; otherwise the nested site is *not proved*.
 * **`csv.writer` with one empty field**: the writer's special case (`""`) is a
   separate guard (`Py.csvOnlyField`); with the general field guard, a row of
   one empty field reads as an empty row (a counterexample, correctly).
 * **HTML URLs**: a URL attribute counts as fixed only through constant text with
-  `:`, `/`, `?` or `#` before the hole; values are allowed only in plain and in
-  such URL attributes, not in `style`, `srcset`, event handlers or `<meta
-  content>`. There is no URL block yet to nest into `href`.
+  `:`, `/`, `?` or `#` before the hole; then a plain value is allowed and only the
+  HTML is checked. A value that is all of the attribute's value must be a nested
+  URL site. Values are not allowed in `style`, `srcset`, event handlers or `<meta
+  content>`.
+* **URLs**: the block fails closed on what browsers repair (spaces, control
+  characters, `\`, `http:x`, `///x`, `%2E` in a path) and on user information and
+  `%` in a host; `file:///...` is rejected with it. What a server does after the
+  tokens is not modelled: decoding `%2F` before it splits the path, `;` as a
+  parameter separator. A value inside a `javascript:` or `data:` URL is code of
+  another language (no contract). International domain names stay as written.
 * **Static inference** of the consumer from code (§4.4) and black-box inference
   are future work; the agent writes the model and the differential tests check it.
 

@@ -41,7 +41,20 @@ def blocks : List (String × Desc × List Char) :=
    ("java.split[, ]", Java.splitOn ", ", [',', ' ', 'a']),
    ("java.split[--]", Java.splitOn "--", ['-', 'a']),
    ("java.split[aab]", Java.splitOn "aab", ['a', 'b', 'x']),
-   ("json", Json.document, ['[', ']', '{', '}', '"', ',', ':', '1', '\\', ' '])]
+   ("json", Json.document, ['[', ']', '{', '}', '"', ',', ':', '1', '\\', ' ']),
+   ("url", Url.ref, ['/', '?', '#', '&', '=', '%', '.', 'a', ':', '+', '2'])]
+
+/-- Texts for the URL block beyond the generated ones. -/
+def urlTexts : List String :=
+  ["https://example.com/a/b?x=1&y=a+b%20c#frag", "HTTPS://Example.COM:8443/", "http://[::1]:80/x",
+   "file:///etc/passwd", "ws://h/socket", "ftp://h", "http:x", "http:/x", "http://", "http://h@evil",
+   "javascript:alert(1)", "JavaScript:alert(1)#x", "vbscript:msgbox(1)", "data:text/html,%3Cscript%3E",
+   "mailto:a@b.example", "tel:+1-555", "foo:", "foo:/x", "foo://h/x", "urn:isbn:123",
+   "//evil.example/x", "/a/./b/../c", "/%C3%A9/%E2%82%AC/%F0%9F%98%80", "/%c3%a9", "/%2e%2e/x",
+   "/%2E", "/%2fa", "?a=%26&b=%3D&c=%2B+", "?a&b=&=c&&", "#%23?x", "/%C0%80", "/%ED%A0%80",
+   "/%F4%90%80%80", "/%E2%82", "/%E2%82%", "/%E2%82%A", "/%zz", "/%", "a b", "a\\b", "a\tb",
+   "/é/😀?é=€#é", "1a:b", "a1+-.:x", "-a:b", ".:x", "..", ".", "./a", "?", "#", "", "/", "//"]
+
 
 /-- Texts for the JSON block beyond the generated ones: escapes, numbers, deep nesting. -/
 def jsonTexts : List String :=
@@ -77,7 +90,10 @@ def encoders : List (String × Fmt.Guard) :=
   [("py.csvfield", Py.csvField), ("py.csvonlyfield", Py.csvOnlyField),
    ("py.shlex", Py.shlexQuote), ("coreutils.ls-b", Coreutils.lsB),
    ("py.json.dumps", Json.pyDumps), ("py.json.dumps.ascii", Json.pyDumpsAscii),
-   ("js.stringify", Json.jsStringify)]
+   ("js.stringify", Json.jsStringify),
+   ("js.encodeURIComponent", Url.encodeURIComponent), ("js.encodeURI", Url.encodeURI),
+   ("py.quote", Url.pyQuote), ("py.quote.nosafe", Url.pyQuoteNoSafe),
+   ("py.quote_plus", Url.pyQuotePlus), ("java.URLEncoder", Url.javaUrlEncode)]
 
 /-- The validators under test: whether they let a value through. -/
 def validators : List (String × Fmt.Guard) :=
@@ -114,6 +130,8 @@ def cases (seed : UInt64) (count : Nat) : List Json := Id.run do
       out := out.push (blockCase id D t)
   for t in jsonTexts do
     out := out.push (blockCase "json" Json.document t.toList)
+  for t in urlTexts do
+    out := out.push (blockCase "url" Url.ref t.toList)
   let values := seedInputs ++ inputs (seed + 3) count ++
     ["a,b", "a\"b", "a\r\nb", "", " ", "a b", "a\\b", "-x", "\x01\x7f",
      "é😀€\u0800\uffff\ud7ff\ue000𝄞", "\u0080\u00ff\u0100"].map String.toList
