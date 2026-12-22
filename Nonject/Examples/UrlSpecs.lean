@@ -1,4 +1,5 @@
 import Nonject.Fmt.Blocks.Url
+import Nonject.Fmt.Blocks.Srcset
 import Nonject.Fmt.Blocks.Html
 import Nonject.Fmt.Blocks.Encoders
 
@@ -20,6 +21,21 @@ the HTML document), and as a request URL (the server reads it).
 * `apiRequestJava`: proved (`URLEncoder.encode` in a query value).
 * `scriptUrl`: no contract (inside a `javascript:` URL the value is JavaScript, which is
   not modelled).
+
+Servers that read the path otherwise (`Url.refDecodedPath`, `Url.refPathParams`):
+
+* `backendFileQuote`: counterexample (`quote(name, safe='')` escapes `/` as `%2F`, which
+  a backend that decodes the path before it splits it reads as `/`).
+* `backendFileId`: proved (an id of letters and digits).
+* `servletImageSpring`: counterexample (Spring's `UriUtils.encodePathSegment` leaves
+  `;`, and Tomcat reads what follows it as parameters: `/img/x;y.png` is `/img/x`).
+* `servletImageComponent`: proved (`encodeURIComponent` escapes `;`).
+
+`srcset` (`Blocks.Srcset.list`), each URL a nested site written as it is:
+
+* `imageSrcset`: proved (`encodeURIComponent` writes no white space or comma).
+* `imageSrcsetEncodeUri`: counterexample (`encodeURI` leaves `,`: a comma at the end of
+  the URL ends the candidate).
 -/
 
 namespace Nonject.Examples
@@ -96,5 +112,43 @@ def scriptUrl : SiteSpec where
   name := "javascript: URL (encodeURIComponent inside the script)"
   fmt := Url.ref.format
   parts := ["javascript:show('", .hole Url.encodeURIComponent, "')"]
+
+def backendFileQuote : SiteSpec where
+  name := "backend request (quote(name, safe='') in the path; the backend decodes the path first)"
+  fmt := Url.refDecodedPath.format
+  parts := ["/files/", .hole Url.pyQuoteNoSafe, ".txt"]
+
+def backendFileId : SiteSpec where
+  name := "backend request (an id in the path; the backend decodes the path first)"
+  fmt := Url.refDecodedPath.format
+  parts := ["/files/", .hole urlId, ".txt"]
+
+def servletImageSpring : SiteSpec where
+  name := "image path for a servlet container (UriUtils.encodePathSegment)"
+  fmt := Url.refPathParams.format
+  parts := ["/img/", .hole Url.springEncodePathSegment, ".png"]
+
+def servletImageComponent : SiteSpec where
+  name := "image path for a servlet container (encodeURIComponent)"
+  fmt := Url.refPathParams.format
+  parts := ["/img/", .hole Url.encodeURIComponent, ".png"]
+
+def imageSrcset : SiteSpec where
+  name := "srcset (html, encodeURIComponent in each URL)"
+  fmt := Blocks.Html.document.format
+  parts := ["<img srcset=\"",
+    .nest Srcset.list.format
+      [.nest Url.ref.format ["/img/", .hole Url.encodeURIComponent, ".png"] .raw, " 1x, ",
+       .nest Url.ref.format ["/img/", .hole Url.encodeURIComponent, "@2x.png"] .raw, " 2x"]
+      Blocks.Html.htmlEscape,
+    "\">"]
+
+def imageSrcsetEncodeUri : SiteSpec where
+  name := "srcset (html, encodeURI at the end of the URL)"
+  fmt := Blocks.Html.document.format
+  parts := ["<img srcset=\"",
+    .nest Srcset.list.format [.nest Url.ref.format ["/img/", .hole Url.encodeURI] .raw, " 2x"]
+      Blocks.Html.htmlEscape,
+    "\">"]
 
 end Nonject.Examples

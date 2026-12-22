@@ -32,12 +32,13 @@ unquoted values; `<!-->`, `<!--->`, `--!>`; CDATA; the elements `plaintext`,
 ## Places for values
 
 Text and quoted attribute values, except where the value is code or picks what a URL
-does: event handlers (`on*`), `style`, `srcdoc`, `srcset`, `<meta content>`, and URL
+does: event handlers (`on*`), `style`, `srcdoc`, `srcset` (but see below), `<meta content>`, and URL
 attributes (`href`, `src`, ...) until the constant text of the value has a `:`, `/`,
 `?` or `#` (else the value could start with `javascript:`). A value that is all of a
 URL attribute's value is allowed as a nested site of the URL block
 (`Part.nest Blocks.Url.ref.format [...] htmlEscape`, `Desc.nestOnly`): the URL block
-then checks the URL. Not in unquoted values, raw text, comments, or inside a tag.
+then checks the URL. Likewise all of a `srcset` value, as a nested site of
+`Blocks.Srcset.list`, whose URLs are nested sites of the URL block. Not in unquoted values, raw text, comments, or inside a tag.
 
 ## Compared with
 
@@ -253,7 +254,7 @@ def Cls.why : Cls → String
   | .js => "an event handler attribute (its value is JavaScript)"
   | .css => "the style attribute (its value is CSS)"
   | .doc => "the srcdoc attribute (its value is an HTML document)"
-  | .srcset => "a srcset attribute (a list of URLs, not covered)"
+  | .srcset => "a srcset attribute (a list of URLs; model the whole value with Part.nest Blocks.Srcset.list.format [...] htmlEscape, and each URL in it with Part.nest Blocks.Url.ref.format)"
   | .metaContent => "<meta content> (it can be a refresh URL)"
 
 inductive Q where
@@ -414,7 +415,7 @@ def state : St → SState St
       dflt := .keep (.unq t c)
       atEnd := .fail "unterminated tag", hole := false }
   | .val t c q ph =>
-    let ok := c = .plain || c = .url
+    let ok := c = .plain || c = .url || c = .srcset
     let next := if c = .url && ph = .empty then Ph.open else ph
     { name := if c = .url && ph = .empty then "at the start of a URL attribute value"
         else if c = .plain || (c = .url && ph = .fixed) then "in a quoted attribute value"
@@ -431,6 +432,7 @@ def state : St → SState St
       nestOnly := if c = .url && ph = .empty then some
           "a value that is all of a URL attribute could start with javascript:; model the URL as a nested site (Part.nest Blocks.Url.ref.format [...] guard), or put constant text with ':', '/', '?' or '#' before the hole"
         else if c = .url && ph = .open then some c.why
+        else if c = .srcset then some c.why
         else none }
   | .unq t c =>
     { name := "in an unquoted attribute value (put the value in quotes)", kind := some "attrValue"

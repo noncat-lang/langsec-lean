@@ -1,4 +1,5 @@
 import Nonject.Fmt.Template
+import Nonject.Fmt.TemplateText
 
 /-!
 # Site specifications and verdicts
@@ -32,7 +33,8 @@ inductive Part where
   /-- Items each followed by `sep`: one line per item. -/
   | terminated (sep : String) (body : List Part)
   /-- Text of another language, built by `body`, written as one value with guard `g`:
-  the token's content is read by `fmt`. -/
+  the token's content is read by `fmt`. With `g = .raw` (written as it is), the outer
+  layer sees only texts `body` can write (`nestGuard`). -/
   | nest (fmt : Format) (body : List Part) (g : Guard)
   /-- A value whose token is passed on to a consumer that is not modelled, with the
   reason (a visible decision for review). -/
@@ -55,6 +57,15 @@ structure Hole where
   role : Role := .plain
   deriving Repr
 
+/-- The guard of a nested site's hole in the outer template. A nested site written as it
+is (`.raw`) writes only texts its template can write: the outer layer sees those, as
+values that `Tmpl.textRegex` of the inner template matches (`nest_raw_accepted`).
+Without that, any text would have to be safe in the outer layer. -/
+def nestGuard (g : Guard) (body : Tmpl Hole) : Guard :=
+  match g with
+  | .raw => .regex (body.textRegex fun h => h.guard.outRegex)
+  | g => g
+
 mutual
 def Part.toTmpl : Part → Nat → Tmpl Hole → Tmpl Hole × Nat
   | .lit s, n, k => (.lit s.toList k, n)
@@ -65,7 +76,7 @@ def Part.toTmpl : Part → Nat → Tmpl Hole → Tmpl Hole × Nat
   | .terminated sep body, n, k =>
     let (b, n') := Parts.toTmpl body n .nil
     (.rep false false sep.toList b k, n')
-  | .nest _ _ g, n, k => (.hole ⟨n, g, .nest⟩ k, n + 1)
+  | .nest _ body g, n, k => (.hole ⟨n, nestGuard g (Parts.toTmpl body 0 .nil).1, .nest⟩ k, n + 1)
   | .opaque g r, n, k => (.hole ⟨n, g, .opaque r⟩ k, n + 1)
 
 def Parts.toTmpl : List Part → Nat → Tmpl Hole → Tmpl Hole × Nat
@@ -313,7 +324,39 @@ def sampleCands (F : Format) : List (List Char) :=
 
 /-- A value the guard accepts, for the holes not under attack. -/
 def sampleFor (F : Format) (g : Guard) : List Char :=
-  ((sampleCands F).find? fun v => (g.branchFor v).isSome && v.all F.C.valid).getD F.sample.toList
+  let ok (v : List Char) := (g.branchFor v).isSome && v.all F.C.valid
+  (((sampleCands F).find? ok).orElse fun _ => ((sampleCands F).map g.fitValue).find? ok).getD
+    F.sample.toList
+
+mutual
+/-- A text the program writes for the parts, with `pick g` as the value of each hole
+with guard `g` and one item in each repetition; none if a guard rejects its value. For
+the value of a nested site in the counterexample search: a text the inner site writes. -/
+def textWith (pick : Guard → List Char) : List Part → Option (List Char)
+  | [] => some []
+  | p :: ps =>
+    match partText pick p, textWith pick ps with
+    | some a, some b => some (a ++ b)
+    | _, _ => none
+
+def partText (pick : Guard → List Char) : Part → Option (List Char)
+  | .lit s => some s.toList
+  | .hole g | .opaque g _ =>
+    let v := pick g
+    if (g.branchFor v).isSome then some (g.encode v) else none
+  | .join _ body _ => textWith pick body
+  | .terminated sep body => (textWith pick body).map (· ++ sep.toList)
+  | .nest _ body g =>
+    match textWith pick body with
+    | some t => if (g.branchFor t).isSome then some (g.encode t) else none
+    | none => none
+end
+
+/-- A value for a hole the guard lets through, made from `v` (see `Guard.fitValue`),
+else a sample. -/
+def fitFor (F : Format) (g : Guard) (v : List Char) : List Char :=
+  let w := g.fitValue v
+  if (g.branchFor w).isSome then w else sampleFor F g
 
 /-- A second harmless value, different from the first if possible. -/
 def sample2For (F : Format) (g : Guard) : List Char :=
@@ -445,9 +488,17 @@ def searchHole (i : Nat) (n : Nat) : Option (Counterexample s.fmt) :=
   match bases n with
   | some (vb, bt, at') =>
     let free := diffPositions bt at'
+    let g := ((holesOf s.tmpl).find? (·.idx = i)).map (·.guard)
     let found := (attackValues F []).filterMap fun a =>
+      -- A nested site's value: the text of the inner site with the attack in its holes.
+      -- A validator's: the attack inside a value it lets through, if it rejects the
+      -- attack.
+      let a := match nestText i a, g with
+        | some t, _ => t
+        | none, some g => g.fitValue a
+        | none, none => a
       if !a.all F.C.valid then none else
-      let v := valsFor (fun h => if h.idx = i then a else sampleFor F h.guard) n s.tmpl
+      let v := valsFor (fun h => if h.idx = i then a else sampleOf h) n s.tmpl
       -- Only values the program lets through.
       if !(guardAccepts s.tmpl v) then none else
       let out := s.parsed v
@@ -467,16 +518,17 @@ where
   bases (n : Nat) : Option (Val × List s.fmt.L.Tok × List s.fmt.L.Tok) :=
     let F := s.fmt
     let cands (h : Hole) : List (List Char) :=
-      ((sampleCands F).filter fun v => (h.guard.branchFor v).isSome && v.all F.C.valid).eraseDups
+      (((sampleCands F).filterMap fun v => if h.role = .nest then nestText h.idx v else some v).filter
+        fun v => (h.guard.branchFor v).isSome && v.all F.C.valid).eraseDups
     -- The first set takes candidate `k1` of each hole; the second takes `k2`, and for
     -- every hole with two candidates or more a different one than the first set: the
     -- positions where the two token lists differ are the holes' own.
     let pick (k : Nat) (h : Hole) : List Char :=
       let cs := cands h
-      if cs.isEmpty then sampleFor F h.guard else cs.getD (k % cs.length) []
+      if cs.isEmpty then sampleOf h else cs.getD (k % cs.length) []
     let pick2 (k1 k2 : Nat) (h : Hole) : List Char :=
       let cs := cands h
-      if cs.isEmpty then sampleFor F h.guard else
+      if cs.isEmpty then sampleOf h else
       let i := if k2 % cs.length = k1 % cs.length then (k1 + 1) % cs.length else k2 % cs.length
       cs.getD i []
     let ks := List.range (sampleCands F).length
@@ -485,6 +537,14 @@ where
       match s.parsed vb, s.parsed (valsFor (fun h => pick2 k1 k2 h) n s.tmpl) with
       | .ok bt, .ok at' => some (vb, bt, at')
       | _, _ => none
+  /-- The text of the nested site at hole `i`, with values made from `v` in its holes. -/
+  nestText (i : Nat) (v : List Char) : Option (List Char) :=
+    (s.nests.find? (·.hole == i)).bind fun n => textWith (fun g => fitFor s.fmt g v) n.body
+  /-- A harmless value for a hole: for a nested site, a text of the inner site. -/
+  sampleOf (h : Hole) : List Char :=
+    match (if h.role = .nest then nestText h.idx s.fmt.sample.toList else none) with
+    | some t => if (h.guard.branchFor t).isSome then t else sampleFor s.fmt h.guard
+    | none => sampleFor s.fmt h.guard
   /-- Whether the guards let the values through (decidable form of `Accepted`). -/
   guardAccepts : Tmpl Hole → Val → Bool
     | .nil, .nil => true
@@ -814,6 +874,19 @@ theorem nest_sound {g : Guard} {k : Codec} (hg : g.codec? = some k) (hk : s.thro
     lexList s.fmt.L (g.read (s.plainText v)) = .ok (A.expected (guardSem s.fmt).read v) := by
   rw [Guard.read_of_codec hg hacc]
   exact s.through_sound hk h hv
+
+/-- **A nested site written as it is.** The outer hole of `Part.nest fmt body .raw` lets
+through every text `body` writes for values its guards let through (the hypothesis
+`hacc` of `nest_sound`): its guard (`nestGuard`) matches the texts of `body`'s template. -/
+theorem nest_raw_accepted {F : Format} {body : List Part} {v : Val}
+    (hv : AccV (guardSem F).acc (Parts.toTmpl body 0 .nil).1 v) :
+    ((nestGuard .raw (Parts.toTmpl body 0 .nil).1).branchFor
+      (Fmt.render (guardSem F).enc (Parts.toTmpl body 0 .nil).1 v)).isSome := by
+  have h := Tmpl.textRegex_accepts (out := fun h : Hole => h.guard.outRegex)
+    (enc := (guardSem F).enc) (acc := (guardSem F).acc)
+    (fun h x hx => h.guard.outRegex_accepts hx.2) _ v hv
+  simp only [nestGuard, Guard.regex, Guard.branchFor, Guard.bs]
+  simp [h]
 
 end SiteSpec
 

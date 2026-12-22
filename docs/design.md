@@ -240,6 +240,17 @@ attribute (`<a href="/s?q=` + html(urlenc(v)) + `">`).
   token's content is exactly the inner text, the inner check runs on that text.
   Two tables compose to a table whose entries read back as strings.
 * Lossy layers are allowed; their replacements are carried through the chain.
+* A layer with no guard of its own (`Part.nest fmt body .raw`: the inner text is
+  written as it is, e.g. the URLs of a `srcset` or a URL in an attribute) is
+  checked for the texts the inner site can write, not for every text: the outer
+  hole's guard (`nestGuard`) is a validator for `Tmpl.textRegex` of the inner
+  template, an expression built from its constant text and an expression for each
+  guard's output (`Guard.outRegex`: a validator writes what its condition matches,
+  an encoder with escapes only its replacements, the escape's characters and the
+  ASCII characters it leaves). `SiteSpec.nest_raw_accepted` proves that every text
+  the inner site writes passes that validator, which is the hypothesis of
+  `nest_sound`. A counterexample is searched with texts the inner site writes
+  (`SiteSpec.textWith`), so it is a real text, not one of the expression's.
 
 ### 5.4 Code without a contract
 
@@ -548,6 +559,26 @@ content (any format). The block is compared in CI with Python's `urllib.parse`
 (all tokens) and Node's WHATWG `URL` (scheme and host), the encoders with Node,
 Python and Java. Examples: `Nonject/Examples/UrlSpecs.lean`.
 
+Two variants read the path as some servers do: `Url.refDecodedPath` decodes it
+before it splits it (`%2F` separates segments; `/files/` + `quote(name, safe='')`
+has the counterexample `../x`, written `..%2Fx`), `Url.refPathParams` reads `;` as
+the start of a segment's parameters (`pathParam` tokens). The second is compared in
+CI with Tomcat, through the Spring app of `tests/consumer`: every path of the
+generated cases that Tomcat accepts gives the path the block reads (segments
+without parameters, dot segments resolved); Tomcat rejects `%2F` by default, which
+is the reason for a separate variant. The app's `/imgurl` writes `/img/` +
+`UriUtils.encodePathSegment(name)` + `.png`, and the counterexample the checker
+reports (`..;`) is replayed: the app's own `/img/{file}` then sees another file.
+The decoded variant is compared with Python's `urllib.parse` (split also at
+`%2F`).
+
+The srcset block (`Blocks.Srcset.list`) is compared in CI with an implementation
+of the HTML standard's algorithm in Python (`scripts/test-blocks.py`), including
+that the browser keeps every candidate of a text the block accepts. Its URLs are
+nested sites written as they are (§5.3): `"/img/" + encodeURIComponent(name) +
+".png 1x, ..."` is proved, with `encodeURI` the value `x ,` writes `/img/x%20,`,
+whose comma ends the candidate.
+
 Verdicts can be checked by the kernel (§10): `Nonject/Examples/Kernel.lean` has a
 kernel-checked theorem `s.Sound` for a proved site of every building block (SQL
 for PostgreSQL and MySQL, `sh -c`, HTML, JSON, URL, a URL nested in HTML) and for
@@ -599,7 +630,8 @@ query with the same query with parentheses around the number, on both databases.
   `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`, JSON
   (`json.loads`, `JSON.parse`) with `json.dumps(s)`, `json.dumps(s,
   ensure_ascii=False)` and `JSON.stringify`, URLs with `encodeURIComponent`,
-  `encodeURI`, `quote`, `quote_plus` and `URLEncoder.encode`.
+  `encodeURI`, `quote`, `quote_plus`, `URLEncoder.encode` and Spring's
+  `UriUtils.encodePathSegment`, `srcset`.
 * **Lossy layers in a nest** are supported when all branches of the outer guard
   share one codec; otherwise the nested site is *not proved*.
 * **`csv.writer` with one empty field**: the writer's special case (`""`) is a
@@ -608,14 +640,24 @@ query with the same query with parentheses around the number, on both databases.
 * **HTML URLs**: a URL attribute counts as fixed only through constant text with
   `:`, `/`, `?` or `#` before the hole; then a plain value is allowed and only the
   HTML is checked. A value that is all of the attribute's value must be a nested
-  URL site. Values are not allowed in `style`, `srcset`, event handlers or `<meta
-  content>`.
+  URL site; all of a `srcset` value a nested site of `Blocks.Srcset.list`. Values
+  are not allowed in `style`, event handlers or `<meta content>`.
+* **srcset**: the block (`Blocks.Srcset.list`, the HTML standard's "parse a srcset
+  attribute") fails closed on more than one descriptor per candidate, on `h`
+  descriptors, on descriptors from a value, and on more than eight commas in a row
+  at the end of a URL. A browser drops a candidate whose descriptors it does not
+  accept; the block does not guess which.
 * **URLs**: the block fails closed on what browsers repair (spaces, control
   characters, `\`, `http:x`, `///x`, `%2E` in a path) and on user information and
-  `%` in a host; `file:///...` is rejected with it. What a server does after the
-  tokens is not modelled: decoding `%2F` before it splits the path, `;` as a
-  parameter separator. A value inside a `javascript:` or `data:` URL is code of
-  another language (no contract). International domain names stay as written.
+  `%` in a host; `file:///...` is rejected with it. How a server reads the path is
+  a choice of block: `Url.ref` as RFC 3986 says (`%2F` inside a segment, `;` a
+  character of it), `Url.refDecodedPath` for a server that decodes the path before
+  it splits it (`%2F` separates segments; `%5C` fails closed), `Url.refPathParams`
+  for one that reads `;` as the start of a segment's parameters (Java servlet
+  containers). The checker cannot know which server reads the URL; the model
+  names it. A value inside a `javascript:` or `data:` URL is code of another
+  language (no contract). International domain names stay as written (a host from
+  a value is compared as written, not as its punycode).
 * **Static inference** of the consumer from code (§4.4) and black-box inference
   are future work; the agent writes the model and the differential tests check it.
 

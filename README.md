@@ -27,7 +27,8 @@ Status (design version 2, see `docs/design.md` §14):
   gives it as a theorem checked by the kernel (`decide +kernel`);
 - building blocks (`Nonject/Fmt/Blocks*.lean`): PostgreSQL and MySQL, `sh -c`
   command lines, HTML, JSON (`json.loads`, `JSON.parse`), URLs (also nested in
-  HTML `href`/`src`), coreutils lines and NUL
+  HTML `href`/`src`; variants for servers that decode `%2F` before they split the
+  path or read `;` path parameters), `srcset`, coreutils lines and NUL
   records, Python `split`, `splitlines` and `csv.reader`, Java `split`, with the
   encoders of the same runtimes and libraries. A block is a pushdown automaton:
   nested comments and JSON nest to any depth;
@@ -65,7 +66,8 @@ builds SQL, Java code that builds HTML with `+` (with a hand-written escaper, an
 with the OWASP Java Encoder), and their models; `scripts/test-consumer.sh` runs it
 in CI. `scripts/test-spring.sh` adds a Spring Boot app (`tests/consumer/spring`)
 and sends it real requests: the counterexamples inject, the proved sites keep
-their structure. Both use a path dependency; `scripts/test-git-consumer.sh [REV]`
+their structure, and Tomcat reads the paths of the URL block's cases as the block
+with `;` path parameters does. Both use a path dependency; `scripts/test-git-consumer.sh [REV]`
 also checks the real thing: a fresh project that requires nonject by git URL at a
 pushed commit (CI passes the commit under test), builds a SQL, a shell and an HTML
 site against it, and runs `lake exe check` and `lake exe difftest` there.
@@ -171,9 +173,10 @@ way (`lake exe difftest --consumer Module Decl -- command`, answers
 
 The proofs are about the building blocks, so CI compares each with what it models:
 
-- `scripts/test-blocks.sh`: the coreutils, Python, Java, JSON and URL blocks and
-  their encoders against Python (`urllib.parse` for URLs), Java, Node (its WHATWG
-  `URL`), `wc -l` and `ls` (`lake exe block-cases`);
+- `scripts/test-blocks.sh`: the coreutils, Python, Java, JSON, URL and srcset
+  blocks and their encoders against Python (`urllib.parse` for URLs, the HTML
+  standard's srcset algorithm), Java, Node (its WHATWG `URL`), `wc -l` and `ls`
+  (`lake exe block-cases`);
 - `scripts/test-shells.sh`: the shell block against dash and bash;
 - `scripts/test-html.sh`: the HTML block against html5lib (`pip install html5lib`);
 - `scripts/test-databases.sh`: the SQL blocks against PostgreSQL and MySQL (below);

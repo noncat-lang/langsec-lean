@@ -18,6 +18,10 @@ checks each against the real consumer or encoder:
   url               urllib.parse (the scheme, host, path segments, query parameters with
                     unquote_plus, fragment) and Node's WHATWG URL (scripts/BlockUrl.js:
                     the scheme and the host, resolved against a base URL)
+  url.decodedPath   the same, the path split at `%2F` too
+  url.pathParams    the same, a segment's parameters after `;` apart
+  srcset            the HTML standard's "parse a srcset attribute", in Python: the
+                    candidates, and that the browser keeps each
   py.csvfield       csv.writer(...).writerow([v, v]) (QUOTE_MINIMAL)
   py.csvonlyfield   csv.writer(...).writerow([v])
   py.shlex          shlex.quote(v)
@@ -40,6 +44,7 @@ import csv
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -119,7 +124,22 @@ SCRIPT_SCHEMES = ("javascript", "vbscript", "data")
 SPECIAL_SCHEMES = ("http", "https", "ws", "wss", "ftp", "file")
 
 
-def url_tokens(text):
+def path_tokens(segs, decode_path, path_params):
+    """The tokens of the path segments (split at `/`): split at `%2F` too if the server
+    decodes the path first, a segment's parameters after `;` if it reads them."""
+    if decode_path:
+        segs = [p for seg in segs for p in re.split("%2[Ff]", seg)]
+    out = []
+    for seg in segs:
+        seg, semi, params = seg.partition(";") if path_params else (seg, "", "")
+        kind = "dotSegment" if seg in (".", "..") else "segment"
+        out.append([kind, urllib.parse.unquote(seg, errors="strict")])
+        if semi:
+            out.append(["pathParam", urllib.parse.unquote(params, errors="strict")])
+    return out
+
+
+def url_tokens(text, decode_path=False, path_params=False):
     """The URL block's tokens for a text it accepts, from urllib.parse."""
     out = []
     sp = urllib.parse.urlsplit(text)
@@ -148,9 +168,7 @@ def url_tokens(text):
         segs = path.split("/") if slash else []
     else:
         segs = rest.split("/")
-    for seg in segs:
-        kind = "dotSegment" if seg in (".", "..") else "segment"
-        out.append([kind, urllib.parse.unquote(seg, errors="strict")])
+    out += path_tokens(segs, decode_path, path_params)
     if query is not None:
         for part in query.split("&"):
             name, eq, value = part.partition("=")
@@ -159,6 +177,103 @@ def url_tokens(text):
                 out.append(["value", urllib.parse.unquote_plus(value, errors="strict")])
     if frag is not None:
         out.append(["fragment", urllib.parse.unquote(frag, errors="strict")])
+    return out
+
+
+SRCSET_WS = "\t\n\x0c\r "
+VALID_INT = re.compile(r"[0-9]+\Z")
+VALID_FLOAT = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?\Z")
+
+
+def srcset_candidates(text):
+    """The HTML standard's "parse a srcset attribute": each candidate's URL, its
+    descriptors and whether the browser keeps it."""
+    pos, n, out = 0, len(text), []
+    while True:
+        while pos < n and (text[pos] in SRCSET_WS or text[pos] == ","):
+            pos += 1
+        if pos >= n:
+            return out
+        start = pos
+        while pos < n and text[pos] not in SRCSET_WS:
+            pos += 1
+        url, descriptors = text[start:pos], []
+        if url.endswith(","):
+            url = url.rstrip(",")
+        else:
+            while pos < n and text[pos] in SRCSET_WS:
+                pos += 1
+            cur, state = "", "in"
+            while True:
+                c = text[pos] if pos < n else None
+                if state == "in":
+                    if c is not None and c in SRCSET_WS:
+                        if cur:
+                            descriptors.append(cur)
+                        cur, state = "", "after"
+                    elif c == ",":
+                        pos += 1
+                        if cur:
+                            descriptors.append(cur)
+                        break
+                    elif c == "(":
+                        cur += c
+                        state = "paren"
+                    elif c is None:
+                        if cur:
+                            descriptors.append(cur)
+                        break
+                    else:
+                        cur += c
+                elif state == "paren":
+                    if c == ")":
+                        cur += c
+                        state = "in"
+                    elif c is None:
+                        descriptors.append(cur)
+                        break
+                    else:
+                        cur += c
+                else:
+                    if c is not None and c in SRCSET_WS:
+                        pass
+                    elif c is None:
+                        break
+                    else:
+                        state = "in"
+                        continue
+                pos += 1
+        ok, w, d, h = True, None, None, None
+        for desc in descriptors:
+            v, last = desc[:-1], desc[-1:]
+            if last == "w" and VALID_INT.match(v):
+                if w is not None or d is not None or int(v) == 0:
+                    ok = False
+                w = int(v)
+            elif last == "x" and VALID_FLOAT.match(v):
+                if w is not None or d is not None or h is not None or float(v) < 0:
+                    ok = False
+                d = float(v)
+            elif last == "h" and VALID_INT.match(v):
+                if h is not None or d is not None or int(v) == 0:
+                    ok = False
+                h = int(v)
+            else:
+                ok = False
+        if h is not None and w is None:
+            ok = False
+        out.append((url, descriptors, ok))
+
+
+def srcset_tokens(text):
+    """The srcset block's tokens for a text it accepts: an error if the browser drops a
+    candidate."""
+    out = []
+    for url, descriptors, ok in srcset_candidates(text):
+        if not ok:
+            raise ValueError(f"the browser drops the candidate {url!r} {descriptors!r}")
+        out.append(["url", url])
+        out += [["descriptor", d] for d in descriptors]
     return out
 
 
@@ -285,9 +400,16 @@ def main():
                 if real != with_numbers(e):
                     fail(c, real)
                 node_cases.append(c)
-            elif b == "url":
+            elif b == "srcset":
                 try:
-                    real = url_tokens(t)
+                    real = srcset_tokens(t)
+                except ValueError as x:
+                    real = f"error: {x}"
+                if real != e:
+                    fail(c, real)
+            elif b in ("url", "url.decodedPath", "url.pathParams"):
+                try:
+                    real = url_tokens(t, b == "url.decodedPath", b == "url.pathParams")
                 except (ValueError, UnicodeDecodeError) as x:
                     real = f"error: {x}"
                 if real != url_expect_lower(e):
