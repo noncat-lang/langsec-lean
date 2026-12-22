@@ -126,6 +126,43 @@ def javaDrop (drop : List Char) : SiteSpec :=
 #guard status (javaDrop []) == "proved"
 #guard cxValue (javaDrop ['\x01']) == some "\x01"
 
+-- Rewriting: the first rule that fits, from left to right, once.
+def replaced (rules : List (String × String)) (s : String) : String :=
+  String.ofList ((Guard.replace rules .raw).encode s.toList)
+#guard replaced [("\r\n", "\n")] "a\r\nb\rc\nd\r\r\n\n" == "a\nb\rc\nd\r\n\n"
+#guard replaced [("\r\n", "\n"), ("\r", "\n")] "\r\r\n\n\r" == "\n\n\n\n"
+#guard replaced [("ab", "b"), ("a", "x")] "aabab" == "xbb"
+#guard replaced [("aa", "a")] "aaaaa" == "aaa"
+#guard replaced [("", "x")] "ab" == "ab"
+#guard String.ofList ((Guard.replace [("b", "c")] (.replace [("c", "d")] .raw)).encode "abc".toList) == "add"
+
+-- Server-sent events: `\r\n` as a unit.
+#guard toks serverSentEvents "event:m\ndata: a\ndata:b\ndata\n\n" == none
+#guard toks serverSentEvents "event:m\ndata: a\ndata:b\n\ndata:\n\n" ==
+  some [("event", "m"), ("data", "a\nb"), ("data", "")]
+#guard toks serverSentEvents "data: a\n" == none
+#guard status sseData == "proved"
+#guard String.ofList (sseData.plainText (.str "a\r\nb\rc".toList .nil)) ==
+  "event:message\ndata: a\ndata: b\ndata: c\n\n"
+#guard sseData.guards.map (fun g => String.ofList (g.read "a\r\nb\rc".toList)) == ["a\nb\nc"]
+#guard cxValue sseDataNewlineOnly == some "\r"
+-- The check covers every value of the inner guard: a rule does not replace a table entry.
+-- There is no attack here, so the answer is "not proved", not a counterexample.
+def sse (g : Guard) : SiteSpec := { sseData with parts := ["data: ", .hole g, "\n\n"] }
+#guard status (sse (.replace [("\n", "\ndata: "), ("\r", "\ndata: ")] .raw)) == "not-proved"
+#guard status (sse (.replace [("\r\n", "\n")] (.table { dataLines with subst := [] }))) != "proved"
+-- What a rule writes must be a value the consumer can get at all.
+#guard status { vlsFixed with parts := [.hole (.replace [("a", "b")] (vlsName true)), "\n"] } == "proved"
+#guard status { vlsFixed with parts := [.hole (.replace [("a", "Ω")] (vlsName true)), "\n"] } != "proved"
+-- A nested site: rewriting its whole text may fit across its holes, so it is not proved;
+-- rewriting the value of an inner hole is fine.
+def nested (outer inner : Guard) : SiteSpec :=
+  { sseData with parts := ["data: ", .nest (Py.split ',').format ["x,", .hole inner] outer, "\n\n"] }
+def noComma : Guard := .regex (.star (.cls (.noneOf [','])))
+#guard status (nested (.table dataLines) noComma) == "proved"
+#guard status (nested (.replace [("\r\n", "\n")] (.table dataLines)) noComma) == "not-proved"
+#guard status (nested (.table dataLines) (.replace [("\r\n", "\n")] noComma)) == "proved"
+
 -- No visible consumer.
 #guard status reportLine == "counterexample"
 #guard reportLine.hints.length == 2

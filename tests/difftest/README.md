@@ -22,9 +22,10 @@ lines and answers with the text the program builds. Sites made for these tests a
 | `vls_reader.py` | a strict reader of vls documents (consumer) | yes |
 | `vls_reader_no_hex.py` | the same, but leaves `\xHH` undecoded (consumer) | no |
 | `py_csv_reader.py` | Python's `csv.reader` (consumer) | yes |
-| `sse_data.py` | one line break for `\r\n`, as in Spring's `SseUtils` | no: the table writes one per character |
+| `sse_data.py` | one line break for `\r\n`, as in Spring's `SseUtils` | yes, with `Guard.replace`; not a table alone, which writes one per character |
 | `word_regex.py` | `re.fullmatch(r"[\w\-_()]+", s)` | the model accepts more: only with `--superset` |
 | `site_extract.py` | a MySQL query with a checked name and a string (whole site) | yes, with `--superset`; not the model with a part of the query |
 | `site_search_link.py` | a link with a nested URL (whole site) | yes; not with `swapped`, which writes the values in the other order |
 | `drop_controls.py` | escapes `"` and `\`, drops control characters | yes; not with `keep-tab` |
 | `content_disposition_reader.py` | a strict reader of `Content-Disposition` values (consumer) | yes |
+| `sse_reader.py` | server-sent events by the HTML standard's algorithm (consumer) | yes |

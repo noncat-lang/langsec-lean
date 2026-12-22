@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Integration test with a Spring Boot app (tests/consumer/spring) that builds HTML
-# with + and HtmlUtils.htmlEscape, a URL path with UriUtils.encodePathSegment, and a
-# header with ContentDisposition.
+# with + and HtmlUtils.htmlEscape, a URL path with UriUtils.encodePathSegment, a
+# header with ContentDisposition, a script with JavaScriptUtils and a server-sent event.
 # Checks the verdicts of its model (tests/consumer/Consumer/Spring.lean), difftests
-# HtmlUtils, UriUtils and ContentDisposition against their tables, then starts the app and sends real
+# the functions of Spring against their guards, then starts the app and sends real
 # requests:
 #
 # * each counterexample, sent to its endpoint, must give the text lake exe check
@@ -35,7 +35,8 @@ import json, sys
 got = {r["decl"].split(".")[-1]: r["status"] for r in json.loads(sys.argv[1])}
 expected = {"greeting": "proved", "review": "proved", "product": "proved",
             "comment": "counterexample", "badge": "counterexample", "website": "not-proved",
-            "imageUrl": "counterexample", "attachment": "proved"}
+            "imageUrl": "counterexample", "attachment": "proved",
+            "script": "proved", "event": "proved"}
 if got != expected:
     print(f"FAIL check Consumer.Spring: {got}, expected {expected}")
     sys.exit(1)
@@ -54,9 +55,11 @@ expect review 0 htmlEscapeUtf8
 expect product 0 htmlEscape
 expect product 1 htmlEscape
 expect imageUrl 0 encodePathSegment
-lake exe difftest --site --max-mismatches 1 Consumer.Spring Consumer.Spring.attachment -- \
-  java -cp "$cp" example.Adapter attachment >/dev/null 2>&1 \
-  || { echo "FAIL difftest --site attachment against ContentDisposition"; fail=1; }
+for site in attachment script event; do
+  lake exe difftest --site --max-mismatches 1 Consumer.Spring "Consumer.Spring.$site" -- \
+    java -cp "$cp" example.Adapter "$site" >/dev/null 2>&1 \
+    || { echo "FAIL difftest --site $site against Spring"; fail=1; }
+done
 
 cases=$(mktemp)
 (cd "$root" && lake exe block-cases --count 200 --seed 1) > "$cases" \

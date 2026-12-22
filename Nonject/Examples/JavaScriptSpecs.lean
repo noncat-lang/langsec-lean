@@ -18,6 +18,8 @@ or an event handler is two layers, the JavaScript and the HTML around it.
 * `onclickJsonEncode`: proved (`json_encode`, then `htmlspecialchars`);
 * `onclickHtmlEscape`: counterexample (`htmlspecialchars` alone: the browser undoes it before
   it reads the JavaScript);
+* `scriptSpringEscape`: proved (Spring's `JavaScriptUtils.javaScriptEscape` in a string);
+* `onclickSpringEscape`: counterexample (the same in `onclick`, without an HTML escape);
 * `callbackName`: not proved (a function name is code).
 -/
 
@@ -49,6 +51,17 @@ def scriptHtmlEscape : SiteSpec where
   name := "htmlspecialchars in a string in <script>"
   fmt := Html.document.format
   parts := inScript ["var user = '", .hole Php.htmlspecialchars, "', admin = '';"]
+
+def scriptSpringEscape : SiteSpec where
+  name := "JavaScriptUtils.javaScriptEscape in a string in <script>"
+  fmt := Html.document.format
+  parts := inScript ["var user = '", .hole JavaScript.springJavaScriptEscape, "';"]
+
+def onclickSpringEscape : SiteSpec where
+  name := "JavaScriptUtils.javaScriptEscape in onclick"
+  fmt := Html.document.format
+  parts := ["<a onclick=\"", .nest JavaScript.script.format
+    ["show('", .hole JavaScript.springJavaScriptEscape, "')"] .raw, "\">x</a>"]
 
 def scriptId : SiteSpec where
   name := "(int) in <script>"

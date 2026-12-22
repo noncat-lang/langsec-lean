@@ -156,10 +156,10 @@ def parseArgs : List String → Options → Except String Options
 
 /-- The model's answer for a Fmt guard. -/
 def fmtModelAnswer (g : Fmt.Guard) (v : List Char) : Answer :=
-  let validator := g.bs.all fun b => b.pre.isEmpty && b.post.isEmpty && b.codec == .id
+  let validator := !g.rewrites && g.bs.all fun b => b.pre.isEmpty && b.post.isEmpty && b.codec == .id
   if validator then .accept (g.branchFor v).isSome
   else match g.branchFor v with
-    | some b => .output (b.encode v)
+    | some _ => .output (g.encode v)
     | none => .accept false
 
 /-- Every string over `cs` up to length `n`. -/

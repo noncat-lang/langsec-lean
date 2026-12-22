@@ -219,6 +219,8 @@ Ready-made guards for common library functions:
   `Blocks.Url.springEncodePathSegment` (Spring's `UriUtils.encodePathSegment`, which
   leaves `;`);
 - PHP: see "PHP" below;
+- JavaScript: `Blocks.JavaScript.springJavaScriptEscape` (Spring's
+  `JavaScriptUtils.javaScriptEscape`, as in 7.1.1), inside quotes of the constant text;
 - ad hoc: `Blocks.Coreutils.lsB` (`ls -b`), `Blocks.Py.csvField` and
   `Blocks.Py.csvOnlyField` (`csv.writer`).
 
@@ -229,6 +231,13 @@ writes a space for control characters) lists them in the table's `subst`
 `(c, [])` for a character that is dropped, `('ü', "ue".toList)` for a transliteration. The
 proved site then reads the value back with these replacements. Say so in the report: two
 different values can become the same.
+
+An encoder that treats several characters as a unit (`\r\n` as one line break, or
+`replace("\r\n", "\n")` before it escapes) needs `.replace [("\r\n", "\n")] g`: the texts are
+replaced first, from left to right, then `g` treats the result. Only texts of two or more
+characters belong there. Single characters go into the table of `g` (with `subst` if they are
+read back differently), because the check covers every value of `g`, also one with a `\r`
+that a rule would have removed. Example: `sseData` in `Nonject/Examples/AdHoc.lean`.
 
 ### PHP
 

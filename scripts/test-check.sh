@@ -88,6 +88,7 @@ check_module Nonject.Examples.PhpSpecs '{"titleAttribute": "proved",
 check_module Nonject.Examples.JavaScriptSpecs '{"scriptJsonEncode": "counterexample",
   "scriptJsonEncodeHexTag": "proved", "scriptStringify": "counterexample",
   "scriptHtmlEscape": "counterexample", "scriptId": "proved", "scriptList": "proved",
+  "scriptSpringEscape": "proved", "onclickSpringEscape": "counterexample",
   "jsonScript": "proved", "onclickJsonEncode": "proved", "onclickHtmlEscape": "counterexample",
   "callbackName": "not-proved"}'
 check_module Nonject.Examples.UrlSpecs '{"searchLink": "proved",
@@ -129,7 +130,7 @@ python3 - "$out" <<'PY'
 import json, sys
 reports = json.loads(sys.argv[1])
 proved = [r for r in reports if r["status"] == "proved"]
-assert len(proved) == 11, [r["decl"] for r in proved]
+assert len(proved) == 12, [r["decl"] for r in proved]
 for r in reports:
     checked = r["status"] in ("proved", "counterexample")
     assert (r.get("kernel") == "checked") == checked, r
@@ -139,6 +140,9 @@ for r in reports:
 # A lossy guard: the report says which characters are dropped.
 r = next(r for r in reports if r["decl"].endswith(".downloadDropControls"))
 assert "hole 0 is lossy: '\\x00', '\\x01', '\\x02' and 30 more dropped" in r["note"], r
+# A guard that rewrites a text first: the report says so.
+out = {r["decl"].split(".")[-1]: r for r in reports}
+assert out["sseDataNewlineOnly"]["status"] == "counterexample", out["sseDataNewlineOnly"]
 PY
 # A counterexample of an inner site: the theorem is about the inner site.
 out=$(lake exe check --json --kernel Nonject.Examples.UrlSpecs || true)

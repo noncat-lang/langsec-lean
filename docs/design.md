@@ -323,6 +323,19 @@ as themselves (`Codec.escOf`, `escOf_spec`). A consumer that does not decode suc
 escapes (SQL) has no such sub-mode: the check fails as soon as a value may hold a
 character outside ASCII.
 
+A codec writes each character without looking at its neighbours. Some encoders replace
+several characters as a unit: Spring's `SseUtils.appendFieldValue` and
+`JavaScriptUtils.javaScriptEscape` write `\r\n` as one line break, but `\r` alone and `\n`
+alone as one each. For them a guard has a step before its branches,
+`Guard.rewrite rules g` (`Guard.replace` with strings): `Core.rewrite` replaces texts from
+left to right (the first rule that fits; what it wrote is not looked at again), and `g`
+treats the result. The leaf holds what `g` reads back for the rewritten value. The proof
+needs nothing new from the context: `g` is safe for every value, so also for the rewritten
+one, if the rules write only characters a value may hold (`rulesValid`, `valid_norm`). The
+price is that the check does not know what rewriting removed: `\r` and `\n` still belong
+into the table. A finite-state codec would know it, but would need the product of its state
+with the context in the core.
+
 ### 6.2 Guarded alternatives
 
 Some encoders choose the spelling by the value: CSV with minimal quoting,
@@ -541,6 +554,8 @@ The acceptance examples are in `Nonject/Examples/AdHoc.lean`
 | the same, names without `", "`, non-empty list (Python and Java) | proved |
 | `"--".join` / `split("--")`, parts without `--` | counterexample: a part ending in `-` moves the split |
 | `csv.writer` / `csv.reader`, rows and fields | proved |
+| server-sent event, `data` lines as Spring writes them (`\r\n` as a unit) | proved |
+| the same, only `\n` handled | counterexample `"\r"` |
 | a report line without a reader, format assumed | counterexample, with the assumption and lint hints |
 | the same, no contract | not proved (no contract), exit code 1 |
 
@@ -679,17 +694,22 @@ undoes it before it reads the script.
   structure, content may change"). `fputcsv` and `fgetcsv` with the default escape
   character `\`: `["a\", "b"]` is written as `"a\",b` and read as one field. A test pins
   this; the fix is `escape: ''`. `htmlentities` with `ENT_HTML5` replaces pairs of
-  characters, which a table cannot say.
+  characters by an entity. A table cannot say this, and `rewrite` (§6.1) neither: what a
+  rule writes is still encoded by the table after it.
 * **PHP's `''` in shell arguments**: since 8.3.38 (CVE-2026-128988) `escapeshellarg` and
   `escapeshellcmd` write `''` between a character outside ASCII and some of the characters
-  that may follow (`'é''5'`). A guard writes character by character and cannot say this, so
-  the PHP guards leave it out. In the `sh -c` block it changes nothing: `Sh.run_quotes`. The
+  that may follow (`'é''5'`). A codec writes character by character, and a `rewrite` rule (§6.1)
+  would need every character outside ASCII listed, so the PHP guards leave it out. In the `sh -c` block it changes nothing: `Sh.run_quotes`. The
   comparison with PHP takes it out and asks a real shell that both texts mean the same.
 * **PHP and locales**: `escapeshellarg` in the locale `C` drops bytes outside ASCII; the
   guard describes a UTF-8 locale. `fgetcsv` is modelled for ASCII white space.
 * **Lossy encoders without a list**: a rule that replaces characters nobody can list (Spring's
   `ContentDisposition.filename(s, UTF_8)` decomposes characters outside ASCII and writes `_`
   for the rest) cannot be said with `subst`, which lists each character.
+* **Rewriting is not followed**: the check of `rewrite rules g` (§6.1) covers every value of
+  `g`, also those that rewriting never gives. `value.replace("\n", " ")` before `.raw`, written
+  as a rule, is safe but *not proved*; written as a table it is proved. A nested site whose
+  whole text is rewritten is *not proved*: a rule may fit across its holes.
 * **The catalogue is small**: coreutils lines and NUL records, Python `split`,
   `split()`, `splitlines`, `csv.reader` and `shlex.quote`, Java `split`, the PHP
   functions above, JSON

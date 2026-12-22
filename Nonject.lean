@@ -2,6 +2,7 @@ import Nonject.Core.Lexer
 import Nonject.Core.Table
 import Nonject.Core.Context
 import Nonject.Core.Regex
+import Nonject.Core.Rewrite
 import Nonject.Core.Branch
 import Nonject.Core.RegexLang
 import Nonject.Core.GuardText

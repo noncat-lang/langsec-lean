@@ -1,5 +1,6 @@
 import Nonject.Core.Context
 import Nonject.Core.Regex
+import Nonject.Core.Rewrite
 
 /-!
 # Guards: guarded alternatives and regular validators
@@ -15,6 +16,10 @@ no branch is rejected. This one form covers
 * encoders that choose the spelling by the value (`shlex.quote`, CSV with minimal
   quoting): one branch per spelling,
 * no guard at all (`Guard.raw`: identity, condition `.*`).
+
+Before the branches a guard may rewrite the value (`Guard.rewrite`: `\r\n` as `\n`).
+What holds for every value holds for the rewritten one, so the check looks only at the
+branches.
 
 A `Codec` writes each character independently: a table, or two tables composed for
 nested languages (`Codec.comp`). `Codec.read c` is what the lexer is meant to read
@@ -590,6 +595,12 @@ inductive Guard where
   | branches (bs : List Branch)
   /-- No encoding, no validation. -/
   | raw
+  /-- The value is rewritten first (`Core.rewrite`), then `g` treats the result: its
+  conditions, its codecs and what is read back are about the rewritten value. For
+  encoders that replace several characters as a unit, such as `\r\n`. The check covers
+  every value of `g`, not only those that rewriting can give: a single character that
+  must not stay belongs into the table of `g`. -/
+  | rewrite (rules : List (List Char × List Char)) (g : Guard)
   deriving Repr, DecidableEq
 
 namespace Guard
@@ -598,6 +609,26 @@ namespace Guard
 def bs : Guard → List Branch
   | .branches bs => bs
   | .raw => [{}]
+  | .rewrite _ g => g.bs
+
+/-- The value the branches see: rewritten, if the guard does that. -/
+def norm : Guard → List Char → List Char
+  | .rewrite rules g, v => g.norm (Core.rewrite rules v)
+  | _, v => v
+
+/-- The rules of the rewriting steps, in order. -/
+def rules : Guard → List (List Char × List Char)
+  | .rewrite rs g => rs ++ g.rules
+  | _ => []
+
+/-- Whether the guard rewrites the value first. -/
+def rewrites : Guard → Bool
+  | .rewrite .. => true
+  | _ => false
+
+/-- `rewrite` with strings: `replace [("\r\n", "\n")] g`. -/
+def replace (rules : List (String × String)) (g : Guard) : Guard :=
+  .rewrite (rules.map fun (a, b) => (a.toList, b.toList)) g
 
 /-- A replacement table for every value. -/
 def table (t : Table) : Guard := .branches [{ codec := .table t }]
@@ -609,16 +640,17 @@ def regex (r : Regex) : Guard := .branches [{ cond := r }]
 def charset (allowed : List Char) : Guard := regex (Regex.plus (.cls (.oneOf allowed)))
 
 /-- The branch that writes `v`, if any. -/
-def branchFor (g : Guard) (v : List Char) : Option Branch := g.bs.find? (·.cond.accepts v)
+def branchFor (g : Guard) (v : List Char) : Option Branch :=
+  g.bs.find? (·.cond.accepts (g.norm v))
 
 def encode (g : Guard) (v : List Char) : List Char :=
   match g.branchFor v with
-  | some b => b.encode v
+  | some b => b.encode (g.norm v)
   | none => v
 
 def read (g : Guard) (v : List Char) : List Char :=
   match g.branchFor v with
-  | some b => b.read v
+  | some b => b.read (g.norm v)
   | none => v
 
 variable {L : Lexer} (C : Context L)
@@ -627,11 +659,16 @@ variable {L : Lexer} (C : Context L)
 def Accepts (g : Guard) (v : List Char) : Prop :=
   C.ValidValue v ∧ (g.branchFor v).isSome
 
+/-- Rewriting writes only characters a value can hold. -/
+def rulesValid (g : Guard) : Bool := g.rules.all fun r => r.2.all C.valid
+
 /-- The sub-modes where the guard's text may end, if every branch is safe in `s0`. -/
 def endsAt (g : Guard) (s0 : C.S) : Option (List C.S) :=
-  g.bs.foldr (fun b acc => match C.branchCheck b s0, acc with
-    | some E, some E' => some (E ++ E')
-    | _, _ => none) (some [])
+  if g.rulesValid C then
+    g.bs.foldr (fun b acc => match C.branchCheck b s0, acc with
+      | some E, some E' => some (E ++ E')
+      | _, _ => none) (some [])
+  else none
 
 /-- The first branch that is not safe in `s0`. -/
 def unsafeBranch (g : Guard) (s0 : C.S) : Option Branch :=
@@ -657,11 +694,23 @@ theorem endsAt_branch : ∀ {bs : List Branch} {s0 : C.S} {E : List C.S},
         exact ⟨Ec, hc, fun e he => List.mem_append_right _ (hsub e he)⟩
     · contradiction
 
+/-- The rewritten value is a value. -/
+theorem valid_norm : ∀ {g : Guard} {v : List Char}, g.rulesValid C = true → C.ValidValue v →
+    C.ValidValue (g.norm v)
+  | .branches _, _, _, hv => hv
+  | .raw, _, _, hv => hv
+  | .rewrite rs g, v, h, hv => by
+    simp only [rulesValid, rules, List.all_append, Bool.and_eq_true] at h
+    refine valid_norm (g := g) h.2 fun c hc => ?_
+    rcases mem_rewriteFrom hc with hc | ⟨r, hr, hc⟩
+    · exact hv c hc
+    · exact List.all_eq_true.mp (List.all_eq_true.mp h.1 r hr) c hc
+
 /-- **The encoder statement (E)**: a guard whose branches all pass `branchCheck` in
 `s0` is safe there. Every value it accepts, written from `s0`, keeps the lexer inside
 the token, leaves its frame and the tokens before it unchanged, and adds exactly
-`read v` to the content (the value itself, unless a lossy table replaces some
-characters). -/
+`read v` to the content (the value itself, unless the guard rewrites it or a lossy table
+replaces some characters). -/
 theorem endsAt_sound {g : Guard} {s0 : C.S} {E : List C.S} (h : g.endsAt C s0 = some E) :
     ∀ v, g.Accepts C v → ∀ (T : List L.Tok) (f : C.F) (acc : List Char),
     ∃ e ∈ E, Lexer.run L ⟨T, C.toMode s0 f acc⟩ (g.encode v) =
@@ -673,9 +722,13 @@ theorem endsAt_sound {g : Guard} {s0 : C.S} {E : List C.S} (h : g.endsAt C s0 = 
   | some b =>
     simp only
     have hmem : b ∈ g.bs := List.mem_of_find?_eq_some hfind
-    have hcond : b.cond.accepts v = true := by simpa using List.find?_some hfind
+    have hcond : b.cond.accepts (g.norm v) = true := by simpa using List.find?_some hfind
+    unfold endsAt at h
+    split at h
+    case isFalse => contradiction
+    rename_i hrules
     obtain ⟨Eb, hEb, hsub⟩ := endsAt_branch h b hmem
-    obtain ⟨e, he, hrun⟩ := Context.branchCheck_sound hEb v hv hcond
+    obtain ⟨e, he, hrun⟩ := Context.branchCheck_sound hEb (g.norm v) (valid_norm hrules hv) hcond
     exact ⟨e, hsub e he, Context.run_of_subRun hrun T f acc⟩
 
 /-! ## Nesting: a guard seen through an outer layer -/
@@ -686,7 +739,17 @@ def _root_.Nonject.Core.Branch.through (o : Codec) (b : Branch) : Branch :=
     post := o.decodeAs b.post }
 
 /-- The guard, as an outer layer that reads back each character with `o` sees it. -/
-def through (o : Codec) (g : Guard) : Guard := .branches (g.bs.map (Branch.through o))
+def through (o : Codec) : Guard → Guard
+  | .rewrite rules g => .rewrite rules (g.through o)
+  | g => .branches (g.bs.map (Branch.through o))
+
+theorem bs_through (o : Codec) : ∀ g : Guard, (g.through o).bs = g.bs.map (Branch.through o)
+  | .rewrite _ g => bs_through o g
+  | .branches _ | .raw => rfl
+
+theorem norm_through (o : Codec) : ∀ (g : Guard) (v : List Char), (g.through o).norm v = g.norm v
+  | .rewrite rules g, v => norm_through o g (Core.rewrite rules v)
+  | .branches _, _ | .raw, _ => rfl
 
 /-- The codec all branches share, if they share one. -/
 def sharedCodec? (g : Guard) : Option Codec :=
@@ -695,13 +758,15 @@ def sharedCodec? (g : Guard) : Option Codec :=
   | b :: bs => if bs.all (·.codec == b.codec) then some b.codec else none
 
 /-- How the guard's text is read back, as one codec for all values: the identity if
-every branch is lossless, else the codec all branches share. -/
+every branch is lossless, else the codec all branches share. None if the guard rewrites
+the text first: that is no codec, a rule may fit across the inner site's holes. -/
 def codec? (g : Guard) : Option Codec :=
+  if g.rewrites then none else
   if g.bs.all (·.codec.lossless) then some .id else g.sharedCodec?
 
 theorem branchFor_through (o : Codec) (g : Guard) (v : List Char) :
     (g.through o).branchFor v = (g.branchFor v).map (Branch.through o) := by
-  simp only [branchFor, through, bs, List.find?_map]
+  simp only [branchFor, bs_through, norm_through, List.find?_map]
   rfl
 
 theorem decodeAs_append (o : Codec) (a b : List Char) :
@@ -716,14 +781,14 @@ theorem encode_through (o : Codec) (g : Guard) {v : List Char} (h : (g.branchFor
   | none => simp [hb] at h
   | some b =>
     simp only [Option.map_some, Branch.encode, Branch.through, decodeAs_append,
-      Codec.encode_after]
+      Codec.encode_after, norm_through]
 
 theorem accepts_through (o : Codec) (g : Guard) (C : Context L) (v : List Char) :
     (g.through o).Accepts C v ↔ g.Accepts C v := by
   simp [Accepts, branchFor_through]
 
 theorem read_of_sharedCodec {g : Guard} {k : Codec} (h : g.sharedCodec? = some k) {v : List Char}
-    (hv : (g.branchFor v).isSome) : g.read v = k.decodeAs v := by
+    (hv : (g.branchFor v).isSome) : g.read v = k.decodeAs (g.norm v) := by
   unfold read
   cases hb : g.branchFor v with
   | none => simp [hb] at hv
@@ -746,12 +811,21 @@ theorem read_of_sharedCodec {g : Guard} {k : Codec} (h : g.sharedCodec? = some k
           rw [this]
       · contradiction
 
+theorem norm_of_not_rewrites {g : Guard} (h : ¬ g.rewrites = true) (v : List Char) :
+    g.norm v = v := by
+  cases g with
+  | rewrite => simp [rewrites] at h
+  | _ => rfl
+
 theorem id_lossless : Codec.id.lossless = true := by decide
 
 /-- The guard reads back what `codec?` reads. -/
 theorem read_of_codec {g : Guard} {k : Codec} (h : g.codec? = some k) {v : List Char}
     (hv : (g.branchFor v).isSome) : g.read v = k.decodeAs v := by
   unfold codec? at h
+  split at h
+  · contradiction
+  rename_i hrw
   split at h
   · rename_i hall
     simp only [Option.some.injEq] at h
@@ -762,8 +836,9 @@ theorem read_of_codec {g : Guard} {k : Codec} (h : g.codec? = some k) {v : List 
     | some b =>
       have hmem : b ∈ g.bs := List.mem_of_find?_eq_some hb
       have hl := List.all_eq_true.mp hall b hmem
-      simp only [Branch.read, Codec.decodeAs_of_lossless hl, Codec.decodeAs_of_lossless id_lossless]
-  · exact read_of_sharedCodec h hv
+      simp only [Branch.read, Codec.decodeAs_of_lossless hl, Codec.decodeAs_of_lossless id_lossless,
+        norm_of_not_rewrites hrw]
+  · rw [read_of_sharedCodec h hv, norm_of_not_rewrites hrw]
 
 end Guard
 

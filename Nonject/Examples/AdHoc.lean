@@ -13,6 +13,7 @@ import Nonject.Fmt.Blocks
 * Separators of several characters: `", ".join(...)` read with `split(", ")`, and
   `"--"`, a separator that overlaps itself: a value ending in `-` moves the split.
 * `Content-Disposition: attachment; filename="..."`: an encoder that drops characters.
+* `data` lines of server-sent events: an encoder that replaces `\r\n` as a unit.
 -/
 
 namespace Nonject.Examples.AdHoc
@@ -289,5 +290,80 @@ def downloadDropControls : SiteSpec where
   name := "Content-Disposition, control characters dropped"
   fmt := contentDisposition.format
   parts := ["attachment; filename=\"", .hole (.table dropControls), "\""]
+
+/-! ## Server-sent events -/
+
+/-- A stream of server-sent events as browsers read it (HTML standard, 9.2.6): lines
+`event: NAME` and `data: TEXT` (the space may be missing), an empty line ends an event.
+The texts of several `data` lines are one text, with line breaks between them. Tokens:
+`event` and `data`. Fails closed on `\r` (also a line break), on other fields, on `event`
+after `data`, and on an event without `data` or without its empty line. -/
+def serverSentEvents : Desc where
+  name := "server-sent events"
+  states := #[
+    -- 0
+    { name := "between events", hole := false,
+      rules := [(['\n'], .go [] .drop 0), (['d'], .go [] .drop 1), (['e'], .go [] .drop 12)],
+      dflt := .fail "not a field", atEnd := .drop [] },
+    -- 1 .. 4: the first `data:`
+    expect 'a' 2, expect 't' 3, expect 'a' 4,
+    expect ':' 5,
+    -- 5
+    { name := "after data:", kind := some "data", hole := false,
+      rules := [([' '], .go [] .drop 6), (['\n'], .go [] .drop 7), (['\r'], .fail "a carriage return")],
+      dflt := .go [] .keep 6, atEnd := .fail "no empty line" },
+    -- 6
+    { name := "data", kind := some "data",
+      rules := [(['\n'], .go [] .drop 7), (['\r'], .fail "a carriage return")],
+      dflt := .go [] .keep 6, atEnd := .fail "no empty line" },
+    -- 7
+    { name := "line after data", kind := some "data", hole := false,
+      rules := [(['\n'], .close 21), (['d'], .go [] .drop 8)],
+      dflt := .fail "not data or an empty line", atEnd := .fail "no empty line" },
+    -- 8 .. 11: another `data:` continues the text
+    { expect 'a' 9 with kind := some "data" }, { expect 't' 10 with kind := some "data" },
+    { expect 'a' 11 with kind := some "data" },
+    { expect ':' 5 with kind := some "data", rules := [([':'], .go [] (.lit ['\n']) 5)] },
+    -- 12 .. 16: `event:`
+    expect 'v' 13, expect 'e' 14, expect 'n' 15, expect 't' 16, expect ':' 17,
+    -- 17
+    { name := "after event:", kind := some "event", hole := false,
+      rules := [([' '], .go [] .drop 18), (['\n'], .close 19), (['\r'], .fail "a carriage return")],
+      dflt := .go [] .keep 18, atEnd := .fail "no data" },
+    -- 18
+    { name := "event name", kind := some "event",
+      rules := [(['\n'], .close 19), (['\r'], .fail "a carriage return")],
+      dflt := .go [] .keep 18, atEnd := .fail "no data" },
+    -- 19
+    { name := "end of the event line", hole := false,
+      rules := [(['\n'], .go [] .drop 20)], dflt := .fail "internal", atEnd := .fail "internal" },
+    -- 20
+    expect 'd' 1,
+    -- 21
+    { name := "empty line", hole := false,
+      rules := [(['\n'], .go [] .drop 0)], dflt := .fail "internal", atEnd := .fail "internal" } ]
+where
+  expect (c : Char) (next : Nat) : StateD :=
+    { name := s!"in a field name, before {c}", hole := false,
+      rules := [([c], .go [] .drop next)], dflt := .fail "not a field", atEnd := .fail "no data" }
+
+/-- How Spring's `SseUtils.appendFieldValue("data", s, out)` writes line breaks: each as
+`\ndata: `. -/
+def dataLines : Table where
+  entries := [('\n', "\ndata: ".toList), ('\r', "\ndata: ".toList)]
+  subst := [('\r', ['\n'])]
+
+/-- `SseEmitter.event().name("message").data(s)` (Spring): `\r\n` is one line break. The
+data is read back with `\n` for every line break. -/
+def sseData : SiteSpec where
+  name := "server-sent event, data lines"
+  fmt := serverSentEvents.format
+  parts := ["event:message\ndata: ", .hole (.replace [("\r\n", "\n")] (.table dataLines)), "\n\n"]
+
+/-- Only `\n` handled: `\r` is a line break too, for the browser. -/
+def sseDataNewlineOnly : SiteSpec where
+  name := "server-sent event, only \\n split into data lines"
+  fmt := serverSentEvents.format
+  parts := ["event:message\ndata: ", .hole (.table (.ofStrings [('\n', "\ndata: ")])), "\n\n"]
 
 end Nonject.Examples.AdHoc

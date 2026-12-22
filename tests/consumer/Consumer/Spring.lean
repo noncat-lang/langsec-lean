@@ -25,6 +25,11 @@ Tomcat then reads (`Blocks.Url.refPathParams`):
 
 * `attachment`: proved. Control characters are dropped, so the file name is read back
   without them.
+
+`script` writes a string in a `<script>` with `JavaScriptUtils.javaScriptEscape`, `event` a
+server-sent event with `SseEmitter`. Both write `\r\n` as one line break:
+
+* `script`, `event`: proved.
 -/
 
 namespace Consumer.Spring
@@ -70,5 +75,17 @@ def attachment : Fmt.SiteSpec where
   name := "spring: ShopController.attachment"
   fmt := Examples.AdHoc.contentDisposition.format
   parts := ["attachment; filename=\"", .hole (.table Examples.AdHoc.dropControls), "\""]
+
+def script : Fmt.SiteSpec where
+  name := "spring: ShopController.script"
+  fmt := Blocks.Html.document.format
+  parts := ["<script>", .nest Blocks.JavaScript.script.format
+    ["var user = '", .hole Blocks.JavaScript.springJavaScriptEscape, "';"] .raw, "</script>"]
+
+def event : Fmt.SiteSpec where
+  name := "spring: ShopController.event"
+  fmt := Examples.AdHoc.serverSentEvents.format
+  parts := ["event:message\ndata: ",
+    .hole (.replace [("\r\n", "\n")] (.table Examples.AdHoc.dataLines)), "\n\n"]
 
 end Consumer.Spring

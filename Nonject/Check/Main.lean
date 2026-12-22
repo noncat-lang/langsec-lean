@@ -118,7 +118,11 @@ def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report
               | d => s!"read back as {repr (str d)}"
             s!"{shown}{more} {how}"
           some s!"hole {h.idx} is lossy: {"; ".intercalate groups}"
-      let notes := assumed ++ lossy ++ opaques ++ nested
+      let rewritten := (Fmt.holesOf s.plainTmpl).filterMap fun h =>
+        if h.guard.rules.isEmpty then none else
+          let rs := h.guard.rules.map fun (a, b) => s!"{repr (str a)} as {repr (str b)}"
+          some s!"hole {h.idx} is rewritten first: {", ".intercalate rs}"
+      let notes := assumed ++ rewritten ++ lossy ++ opaques ++ nested
       { base with
         status := "proved"
         details := s!"tokens (one item per list): {toksText (F.normalize (A.expected (Fmt.guardSem F).read v))}" :: notes

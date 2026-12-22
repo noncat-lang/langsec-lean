@@ -63,4 +63,20 @@ def owaspForHtmlAttribute : Guard := .table Nonject.Html.owaspForHtmlAttribute
 
 end Html
 
+namespace JavaScript
+
+/-- Spring's `JavaScriptUtils.javaScriptEscape` (as in 7.1.1), for a value inside a string
+literal. It writes `\r\n` as one `\n`, and `\r` as `\n`: line breaks are read back as
+`\n`. -/
+def springJavaScriptEscape : Guard :=
+  .replace [("\r\n", "\n")] <| .table
+    { Encoder.Table.ofStrings
+        [('"', "\\\""), ('\'', "\\'"), ('\\', "\\\\"), ('/', "\\/"), ('\t', "\\t"), ('\n', "\\n"),
+         ('\r', "\\n"), ('\x0c', "\\f"), ('\x08', "\\b"), ('\x0b', "\\v"), ('<', "\\u003C"),
+         ('>', "\\u003E"), ('$', "\\u0024"), ('`', "\\u0060"), ('\u2028', "\\u2028"),
+         ('\u2029', "\\u2029")] with
+      subst := [('\r', ['\n'])] }
+
+end JavaScript
+
 end Nonject.Fmt.Blocks
