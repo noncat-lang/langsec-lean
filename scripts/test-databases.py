@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the lexer model with real PostgreSQL and MySQL servers.
+"""Compare the lexer model with real PostgreSQL and MySQL servers and with SQLite.
 
 Reads the cases of `lake exe db-cases` (one JSON object per line) from stdin,
 runs each query on the database of its dialect and checks the result against
@@ -10,12 +10,15 @@ Connection settings come from the environment:
   PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE   (read by libpq)
   MYSQL_HOST, MYSQL_PORT, MYSQL_USER, MYSQL_PASSWORD
 
+SQLite is the library Python's sqlite3 module uses, with a database in memory.
+
 Exit code 0 if the databases agree with every prediction, 1 otherwise.
 Requires the Python packages psycopg and PyMySQL.
 """
 
 import json
 import os
+import sqlite3
 import sys
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -56,6 +59,11 @@ def connect_mysql():
 
 def run(conn, query):
     """The rows of `query`, or the error message."""
+    if isinstance(conn, sqlite3.Connection):
+        try:
+            return [tuple(r) for r in conn.execute(query)], None
+        except (sqlite3.Error, sqlite3.Warning) as e:
+            return None, str(e) or type(e).__name__
     try:
         with conn.cursor() as cur:
             cur.execute(query)
@@ -81,7 +89,9 @@ def same_number(v, text):
 
 
 def main():
-    conns = {"postgres": connect_postgres(), "mysql": connect_mysql()}
+    conns = {"postgres": connect_postgres(), "mysql": connect_mysql(),
+             "sqlite": sqlite3.connect(":memory:")}
+    print(f"SQLite {sqlite3.sqlite_version}")
     stats = Counter()
     mismatches = []
     for line in sys.stdin:
@@ -107,7 +117,9 @@ def main():
             if not ok:
                 mismatches.append((dialect, query, expect, (rows, rows2), err or err2))
             continue
-        if err is None and len(rows) == 1 and len(rows[0]) == 1:
+        if "column" in expect:
+            ok = err is None and conns[dialect].execute(query).description[0][0] == expect["column"]
+        elif err is None and len(rows) == 1 and len(rows[0]) == 1:
             v = rows[0][0]
             if "string" in expect:
                 ok = as_text(v) == expect["string"]
@@ -129,7 +141,7 @@ def main():
     if mismatches:
         print(f"databases: {len(mismatches)} mismatches")
         return 1
-    print("databases: the model agrees with PostgreSQL and MySQL on every case")
+    print("databases: the model agrees with PostgreSQL, MySQL and SQLite on every case")
     return 0
 
 

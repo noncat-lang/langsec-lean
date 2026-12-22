@@ -22,6 +22,9 @@ expected = {
     "Nonject.Examples.priceMinusInt": "counterexample",
     "Nonject.Examples.limitInt": "counterexample",
     "Nonject.Examples.castInt": "counterexample",
+    "Nonject.Examples.userLookupSqlite": "proved",
+    "Nonject.Examples.userLookupSqliteBackslash": "counterexample",
+    "Nonject.Examples.tableNameBracket": "counterexample",
 }
 # Integers only: the counterexample is a negative number, not an injected OR.
 integers = {"Nonject.Examples.priceMinusInt", "Nonject.Examples.limitInt", "Nonject.Examples.castInt"}
@@ -35,6 +38,10 @@ for decl, r in reports.items():
     if decl in integers:
         if not re.fullmatch(r"-[0-9]+", r.get("value", "")):
             print(f"FAIL {decl}: expected a negative integer, got {r.get('value')}")
+            ok = False
+    elif decl == "Nonject.Examples.tableNameBracket":
+        if "]" not in r.get("value", ""):
+            print(f"FAIL {decl}: expected a value with ], got {r.get('value')}")
             ok = False
     elif r["status"] == "counterexample" and " OR " not in r["query"]:
         print(f"FAIL {decl}: counterexample does not inject OR: {r['query']}")

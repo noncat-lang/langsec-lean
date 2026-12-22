@@ -25,7 +25,7 @@ Status (design version 2, see `docs/design.md` §14):
   validators and guarded alternatives; `SiteSpec.verdict_sound` proves that a
   `proved` verdict means the statement above, and `SiteSpec.sound_of_isProved`
   gives it as a theorem checked by the kernel (`decide +kernel`);
-- building blocks (`Nonject/Fmt/Blocks*.lean`): PostgreSQL and MySQL, `sh -c`
+- building blocks (`Nonject/Fmt/Blocks*.lean`): PostgreSQL, MySQL and SQLite, `sh -c`
   command lines, HTML, JSON (`json.loads`, `JSON.parse`), URLs (also nested in
   HTML `href`/`src`; variants for servers that decode `%2F` before they split the
   path or read `;` path parameters), `srcset`, coreutils lines and NUL
@@ -179,7 +179,7 @@ The proofs are about the building blocks, so CI compares each with what it model
   (`lake exe block-cases`);
 - `scripts/test-shells.sh`: the shell block against dash and bash;
 - `scripts/test-html.sh`: the HTML block against html5lib (`pip install html5lib`);
-- `scripts/test-databases.sh`: the SQL blocks against PostgreSQL and MySQL (below);
+- `scripts/test-databases.sh`: the SQL blocks against PostgreSQL, MySQL and SQLite (below);
 - `lake exe reference-compare`: the SQL, shell and HTML blocks against the
   version 1 models, on generated texts.
 
@@ -188,8 +188,8 @@ The proofs are about the building blocks, so CI compares each with what it model
 The SQL blocks must match the database.
 `scripts/test-databases.sh` generates queries with `lake exe db-cases`, lets the
 block predict each result (a string literal's content, a number, the same result for
-`= -5` as for `= (-5)`, or `1` after a comment), and checks that PostgreSQL and MySQL
-return exactly that. CI runs it
+`= -5` as for `= (-5)`, or `1` after a comment), and checks that PostgreSQL, MySQL
+and SQLite (Python's `sqlite3`) return exactly that. CI runs it
 against PostgreSQL 17 and MySQL 8.4. Locally, for example:
 
 ```sh

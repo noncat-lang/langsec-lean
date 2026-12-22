@@ -31,7 +31,7 @@ templates, `join`, `StringBuilder`. For each site note:
   function, a check, or nothing;
 - lists written with `join` or a loop, and whether the list can be empty;
 - **who reads the text**, the *consumer*:
-  - a target system: PostgreSQL, MySQL, a shell (`sh -c`, `os.system`,
+  - a target system: PostgreSQL, MySQL, SQLite, a shell (`sh -c`, `os.system`,
     `shell=True`, `child_process.exec`), a browser;
   - other code of this or another program: `split`, `splitlines`, `csv.reader`,
     a loop over lines, `wc -l`, `xargs -0`, a hand-written parser;
@@ -86,7 +86,7 @@ Pick the block that mirrors the consumer. Its `.format` goes into `fmt`.
 
 | Consumer | Block |
 |---|---|
-| PostgreSQL, MySQL | `Blocks.Sql.postgres`, `Blocks.Sql.mysql` |
+| PostgreSQL, MySQL, SQLite | `Blocks.Sql.postgres`, `Blocks.Sql.mysql`, `Blocks.Sql.sqlite` |
 | `sh -c` command line (POSIX sh; dash and bash agree on it) | `Blocks.Sh.command` |
 | an HTML document or fragment (HTML5 tokenizer) | `Blocks.Html.document` |
 | JSON: Python `json.loads`, JavaScript `JSON.parse` | `Blocks.Json.document` |
@@ -345,6 +345,6 @@ content: report a shell argument that a program runs as code (`sh -c`, `eval`,
 Always state the trust base with the result: the model's translation of the
 code (tested, not proved); the compiled checker, unless the site has a
 kernel-checked theorem; the building blocks (tested in CI against
-PostgreSQL 17 and MySQL 8.4, dash and bash, html5lib, and the Python and Java
+PostgreSQL 17, MySQL 8.4 and SQLite, dash and bash, html5lib, and the Python and Java
 runtimes, not against every version or browser); UTF-8 text; the driver for
 parameterised queries; every `opaque` token and `assumed` contract.

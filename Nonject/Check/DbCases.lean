@@ -9,8 +9,8 @@ lake exe db-cases [--count N] [--seed S]
 ```
 
 Writes test cases for comparing the lexer model with real databases, one JSON
-object per line. `scripts/test-databases.py` runs each query on PostgreSQL or
-MySQL and checks that the database agrees with the model.
+object per line. `scripts/test-databases.py` runs each query on PostgreSQL,
+MySQL or SQLite and checks that the database agrees with the model.
 
 The proofs are about the block (`Nonject/Fmt/Blocks/Sql.lean`), so a wrong model would make them worthless for
 the real database. This test checks the parts of the model the proofs rely on:
@@ -24,6 +24,8 @@ the real database. This test checks the parts of the model the proofs rely on:
 * **numbers with a sign**: `SELECT <pre>-5<post> AS x`. If the model reads `-5` as one
   number token, the database must give the same result (or an error in both) as for
   `SELECT <pre>(-5)<post> AS x`, where the number is one operand by its parentheses;
+* **quoted identifiers** (SQLite): `SELECT 1 AS <identifier>`. The database must name the
+  column as the model reads the identifier;
 * **comments**: `SELECT 1 AS x<suffix>`. If the model sees only comments in the
   suffix, the database must return one column holding 1.
 
@@ -48,10 +50,12 @@ open Nonject.Fmt.Blocks.Sql (Dialect lexer)
 def dialectName : Dialect → String
   | .postgres => "postgres"
   | .mysql => "mysql"
+  | .sqlite => "sqlite"
 
 def stringQuotes : Dialect → List Char
   | .postgres => ['\'']
   | .mysql => ['\'', '"']
+  | .sqlite => ['\'']
 
 def validChar (d : Dialect) (c : Char) : Bool := (lexer d).valid c
 
@@ -82,6 +86,14 @@ def numberCase (d : Dialect) (text : List Char) : Json :=
     | [t₁, ⟨"num", n⟩, t₂, t₃] =>
       if t₁ = kw "SELECT" ∧ t₂ = kw "AS" ∧ t₃ = kw "x" then
         some (Json.mkObj [("number", String.ofList n)])
+      else none
+    | _ => none
+
+/-- `SELECT 1 AS <open><body><close>`. -/
+def identCase (d : Dialect) (o c : Char) (body : List Char) : Json :=
+  mkCase d "ident" ("SELECT 1 AS ".toList ++ [o] ++ body ++ [c]) fun
+    | [t₁, _, t₂, ⟨"ident", v⟩] =>
+      if t₁ = kw "SELECT" ∧ t₂ = kw "AS" then some (Json.mkObj [("column", String.ofList v)])
       else none
     | _ => none
 
@@ -131,7 +143,7 @@ def numberTexts : List String :=
 /-- Suffixes for comment cases. -/
 def commentPrefixes : List String :=
   [" --", " -- ", "--", "-- ", "#", " #", "/*", " /*", "/**/", "/* */", "/*/", "/* /* */ */",
-   "/* /* */", "/*! 2 */", "/*+ x */", "-- \n", "--\t", "--\n", "\n", " ", "-", "-/**/-"] ++
+   "/* /* */", "/*! 2 */", "/*+ x */", "\ufeff", " \ufeff-- x", "-- x\r+1", "/*/ x */", "-- \n", "--\t", "--\n", "\n", " ", "-", "-/**/-"] ++
   -- Nesting deeper than a fixed bound would allow: balanced, and one `*/` short.
   [12, 40].flatMap fun k =>
     let o := String.join (List.replicate k "/*")
@@ -140,16 +152,20 @@ def commentPrefixes : List String :=
 
 /-- The encoders the package proves safe, with dialect and quote. -/
 def safeEncoders : List (Dialect × Char × Table) :=
-  [(.postgres, '\'', quoteDoubling), (.mysql, '\'', backslashEscape),
+  [(.postgres, '\'', quoteDoubling), (.sqlite, '\'', quoteDoubling), (.mysql, '\'', backslashEscape),
    (.mysql, '\'', mysqlRealEscapeString), (.mysql, '"', mysqlRealEscapeString)]
 
 def cases (seed : UInt64) (count : Nat) : List Json := Id.run do
   let random := inputs seed count
   let mut out : Array Json := #[]
-  for d in [Dialect.postgres, .mysql] do
+  for d in [Dialect.postgres, .mysql, .sqlite] do
     for q in stringQuotes d do
       for b in trickyBodies.map String.toList ++ random do
         out := out.push (stringCase d q b)
+    if d = .sqlite then
+      for (o, c) in [('"', '"'), ('`', '`'), ('[', ']')] do
+        for b in (trickyBodies ++ ["]", "a]b", "[", "``", "`", "]]"]).map String.toList ++ random do
+          out := out.push (identCase d o c b)
     for t in numberTexts.map String.toList ++ random do
       out := out.push (numberCase d t)
     for pre in signedPre do

@@ -44,6 +44,10 @@ theorem orderByIdInt_sound : orderByIdInt.Sound :=
 theorem orderByIdIntMysql_sound : orderByIdIntMysql.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
 
+/-- SQL, SQLite: `'` doubled in a string literal, and an integer. -/
+theorem userLookupSqlite_sound : userLookupSqlite.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
 /-- `sh -c`: `shlex.quote`. -/
 theorem convertShlex_sound : convertShlex.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
@@ -105,6 +109,13 @@ theorem sortByColumn_insecure : ¬ sortByColumn.Sound :=
   SiteSpec.not_sound_of_refutes _
     (.str "a".toList .nil)
     (.str "1 OR 1=1".toList .nil)
+    (by decide +kernel)
+
+/-- SQL, SQLite: a backslash does not escape the quote. -/
+theorem userLookupSqliteBackslash_insecure : ¬ userLookupSqliteBackslash.Sound :=
+  SiteSpec.not_sound_of_refutes _
+    (.str "a".toList .nil)
+    (.str "x' OR 1=1 -- ".toList .nil)
     (by decide +kernel)
 
 /-- SQL: a negative integer right after `-` starts a comment. -/

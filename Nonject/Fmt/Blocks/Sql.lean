@@ -2,7 +2,7 @@ import Nonject.Fmt.Build
 import Nonject.Fmt.Literal
 
 /-!
-# Building blocks: SQL (PostgreSQL and MySQL)
+# Building blocks: SQL (PostgreSQL, MySQL and SQLite)
 
 The lexer of a SQL query as the database reads it, per dialect:
 
@@ -12,6 +12,10 @@ The lexer of a SQL query as the database reads it, per dialect:
 * `mysql`: MySQL with the default `sql_mode` (no `NO_BACKSLASH_ESCAPES`, no
   `ANSI_QUOTES`). In `'...'` and `"..."` a backslash starts an escape sequence and a
   doubled quote also stands for one quote. `` `...` `` is a quoted identifier.
+* `sqlite`: SQLite. In `'...'` a backslash is an ordinary character and a quote is
+  escaped by doubling it. `"..."` and `` `...` `` (a quote doubled) and `[...]` (up to the
+  first `]`, no escape) are quoted identifiers. Block comments do not nest. A byte order
+  mark between tokens is a blank.
 
 Tokens: `word` (identifiers and keywords, which the lexer does not tell apart),
 `ident` (quoted identifiers), `str` (string literals, decoded), `num`, `param` (`$1`,
@@ -40,7 +44,8 @@ identifier directly followed by a quote); PostgreSQL dollar quoting; MySQL execu
 comments and optimizer hints (`/*!`, `/*+`); MySQL `--` at the end of the input; a
 number directly followed by an identifier character (`1abc`, `0x1F`); control
 characters outside strings and comments; NUL anywhere in PostgreSQL and in MySQL
-comments.
+comments; SQLite: `$name`, `#`, `^`, `{`, `}`, `]`, numbers with `_`, NUL, and a block comment
+without an end (SQLite reads it up to the end of the query).
 
 PostgreSQL block comments nest to any depth: each `/*` inside a comment pushes on the
 block's stack, each `*/` pops, and the comment ends at the `*/` that finds the stack
@@ -50,12 +55,15 @@ empty.
 
 They do not change which characters belong to which token: operators are
 one-character tokens (`<=` is `<`, `=`), PostgreSQL's concatenation of string
-literals separated by a newline is not modelled (they stay two tokens).
+literals separated by a newline is not modelled (they stay two tokens). SQLite reads
+`"x"` as a string if no column has that name; here it is always an `ident`. Its named
+parameters `:x` and `@x` are an operator and a word.
 
 ## Compared with
 
 The version 1 SQL model (`NonjectTest/Reference/Sql/`) on many texts, and through it
-with PostgreSQL and MySQL (`scripts/test-databases.sh`).
+with PostgreSQL and MySQL; all three dialects directly with the databases
+(`scripts/test-databases.sh`; SQLite as Python's `sqlite3` runs it).
 -/
 
 namespace Nonject.Fmt.Blocks.Sql
@@ -65,6 +73,7 @@ open Nonject.Fmt.Desc
 inductive Dialect where
   | postgres
   | mysql
+  | sqlite
   deriving DecidableEq, Repr, Hashable
 
 inductive Phase where
@@ -97,6 +106,9 @@ inductive St where
   | strEsc (q : Char)
   | qid (q : Char)
   | qidQuote (q : Char)
+  /-- SQLite: `[...]`. -/
+  | bracket
+  | bracketEnd
   | dash (g : Gap)
   | dashDash (g : Gap)
   | slash (g : Gap)
@@ -135,31 +147,35 @@ def Gap.blank : Gap → Gap
   | g => g
 
 /-- The gap after the operator character `c`. In MySQL `@` is a user variable with an
-empty name if no name follows: an operand. -/
+empty name if no name follows: an operand. SQLite has no operator `@`. -/
 def Gap.afterOp (d : Dialect) (g : Gap) (c : Char) : Gap :=
   if "([,".toList.contains c then .unary
-  else if d = .mysql ∧ c = '@' then .operand
+  else if d ≠ .postgres ∧ c = '@' then .operand
   else if "~!@#%^&|?".toList.contains c then .glued
   else if "+*<>=/".toList.contains c then (if g = .glued then .glued else .unary)
   else .operand
 
 def all (d : Dialect) : List St :=
-  let quotes := if d = .postgres then ['\''] else ['\'', '"']
-  let qids := if d = .postgres then ['"'] else ['`']
+  let quotes := if d = .mysql then ['\'', '"'] else ['\'']
+  let qids := match d with
+    | .postgres => ['"']
+    | .mysql => ['`']
+    | .sqlite => ['"', '`']
   let signs := if d = .postgres then [false, true] else [false]
   (gaps d).map .start ++ [.word] ++ signs.flatMap (fun s => phases.map (.num · s)) ++
   (if d = .postgres then [.numBlank false, .numBlank true] else []) ++ [.dot] ++
   quotes.flatMap (fun q => [.str q, .strQuote q] ++ (if d = .mysql then [.strEsc q] else [])) ++
   qids.flatMap (fun q => [.qid q, .qidQuote q]) ++
+  (if d = .sqlite then [.bracket, .bracketEnd] else []) ++
   (gaps d).flatMap (fun g =>
     [.dash g, .slash g, .slashStar g, .lineComment g] ++
     (if d = .mysql then [.dashDash g, .blockFirst g] else []) ++
     [.block g, .blockStar g] ++ (if d = .postgres then [.blockSlash g] else [])) ++
-  (if d = .postgres then [.dollar, .param] else [])
+  (if d = .postgres then [.dollar] else []) ++ (if d = .mysql then [] else [.param])
 
-/-- NUL: an error everywhere in PostgreSQL. -/
+/-- NUL: an error everywhere in PostgreSQL and SQLite. -/
 def pgNul (d : Dialect) : List (List Char × SAct St) :=
-  if d = .postgres then [(['\x00'], .fail "NUL")] else []
+  if d ≠ .mysql then [(['\x00'], .fail "NUL")] else []
 
 /-- The rules after a number's digits: an identifier character is an error, any other
 ASCII character ends the number. In PostgreSQL the token goes on over blanks, which are
@@ -189,15 +205,24 @@ def state (d : Dialect) : St → SState St
     { name := "between tokens", kind := some "token"
       rules := pgNul d ++
         [(whitespace, .drop (.start g.blank)), (['\''], .drop (.str '\'')),
-         (['"'], if d = .postgres then .drop (.qid '"') else .drop (.str '"')),
+         (['"'], if d = .mysql then .drop (.str '"') else .drop (.qid '"')),
          (['`'], if d = .postgres then .fail "backquote" else .drop (.qid '`')),
          (identStartAscii, .keep .word), (digitChars, .keep (.num .int false)),
          (['.'], .keep .dot), (['-'], .keep (.dash g)), (['/'], .keep (.slash g)),
          (['$'], if d = .postgres then .keep .dollar else .fail "identifier starting with $"),
-         (['#'], if d = .postgres then .go [op '#'] .drop (.start (g.afterOp d '#'))
-           else .drop (.lineComment g)),
-         (['?'], if d = .postgres then .go [op '?'] .drop (.start (g.afterOp d '?'))
-           else .go [⟨"param", ['?']⟩] .drop (.start .operand))] ++
+         (['#'], match d with
+           | .postgres => .go [op '#'] .drop (.start (g.afterOp d '#'))
+           | .mysql => .drop (.lineComment g)
+           | .sqlite => .fail "#"),
+         (['?'], match d with
+           | .postgres => .go [op '?'] .drop (.start (g.afterOp d '?'))
+           | .mysql => .go [⟨"param", ['?']⟩] .drop (.start .operand)
+           | .sqlite => .keep .param)] ++
+        (if d = .sqlite then
+          [(['['], .drop .bracket), (['^', '{', '}', ']'], .fail "not a token in SQLite"),
+           -- A byte order mark is a blank.
+           (['\ufeff'], .drop (.start g.blank))]
+        else []) ++
         (if g = .number then [([':'], .fail "a cast after a number and a comment")] else []) ++
         opChars.map (fun c => ([c], .go [op c] .drop (.start (g.afterOp d c)))) ++
         [(ascii, .fail "unexpected character")]
@@ -266,12 +291,21 @@ def state (d : Dialect) : St → SState St
     { name := s!"after {q} in a quoted identifier", kind := some "ident"
       rules := pgNul d ++ [([q], .keep (.qid q))]
       dflt := .close (.start .operand), hole := false }
+  | .bracket =>
+    { name := "in a quoted identifier [...]", kind := some "ident"
+      rules := pgNul d ++ [([']'], .go [] .drop .bracketEnd)]
+      dflt := .keep .bracket
+      atEnd := .fail "unterminated quoted identifier" }
+  | .bracketEnd =>
+    { name := "after ]", kind := some "ident"
+      rules := pgNul d
+      dflt := .close (.start .operand), hole := false }
   | .dash g =>
     -- A sign where an operand must follow, right before a digit: part of the number.
     -- After `- ` an operand must follow in any case.
     { name := "after -", kind := some "op"
       rules := pgNul d ++
-        [(['-'], if d = .postgres then .emit none [] (.lineComment g) else .keep (.dashDash g))] ++
+        [(['-'], if d = .mysql then .keep (.dashDash g) else .emit none [] (.lineComment g))] ++
         (if g = .unary then [(digitChars, .keep (.num .int (d = .postgres)))] else []) ++
         [(whitespace, .close (.start .unary))]
       dflt := .close (.start (if g = .glued then .glued else .operand)), hole := false }
@@ -288,7 +322,7 @@ def state (d : Dialect) : St → SState St
       dflt := .close (.start (g.afterOp d '/')), hole := false }
   | .slashStar g =>
     { name := "after /*"
-      rules := [(['*'], .drop (if d = .postgres then .block g else .blockFirst g))]
+      rules := [(['*'], .drop (if d = .mysql then .blockFirst g else .block g))]
       dflt := .fail "internal", atEnd := .fail "internal", hole := false }
   | .lineComment g =>
     { name := "in a line comment"
@@ -339,7 +373,7 @@ def state (d : Dialect) : St → SState St
       hole := false }
 
 def lexer (d : Dialect) : Desc :=
-  { build (if d = .postgres then "PostgreSQL" else "MySQL") (all d) (.start .operand) (state d) with
+  { build (match d with | .postgres => "PostgreSQL" | .mysql => "MySQL" | .sqlite => "SQLite") (all d) (.start .operand) (state d) with
     valid := fun c => d = .mysql || c != '\x00'
     attacks := ["x' OR 1=1 -- ", "x\\' OR 1=1 -- ", "1 OR 1=1", "1;DROP TABLE users", "''",
       "\\\\'", "-5", "1e5", "1 ", "a"]
@@ -353,6 +387,9 @@ def postgresBuilt : Desc := lexer .postgres
 /-- `mysql`, with the state table still to be built. -/
 def mysqlBuilt : Desc := lexer .mysql
 
+/-- `sqlite`, with the state table still to be built. -/
+def sqliteBuilt : Desc := lexer .sqlite
+
 set_option maxRecDepth 100000 in
 /-- PostgreSQL (`standard_conforming_strings = on`); the state table as a literal (`Fmt.Literal`). -/
 @[implemented_by postgresBuilt]
@@ -364,5 +401,11 @@ set_option maxRecDepth 100000 in
 @[implemented_by mysqlBuilt]
 def mysql : Desc :=
   { mysqlBuilt with states := states_of% mysqlBuilt, init := init_of% mysqlBuilt }
+
+set_option maxRecDepth 100000 in
+/-- SQLite; the state table as a literal (`Fmt.Literal`). -/
+@[implemented_by sqliteBuilt]
+def sqlite : Desc :=
+  { sqliteBuilt with states := states_of% sqliteBuilt, init := init_of% sqliteBuilt }
 
 end Nonject.Fmt.Blocks.Sql

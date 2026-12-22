@@ -16,7 +16,10 @@ Input for `lake exe check Nonject.Examples.Specs`. One site for each verdict:
 * `orderByIdInt`, `orderByIdIntMysql`: proved (an integer after `=`, negative ones included);
 * `priceMinusInt`: counterexample (`total - 5` and `total --5`: a comment);
 * `limitInt`: counterexample (a word before `-5`: not told apart from `price -5`);
-* `castInt`: counterexample (`-5::int` is `-(5::int)`).
+* `castInt`: counterexample (`-5::int` is `-(5::int)`);
+* `userLookupSqlite`: proved (quote doubling, an integer);
+* `userLookupSqliteBackslash`: counterexample (a backslash is no escape in SQLite);
+* `tableNameBracket`: counterexample (`[...]` ends at the first `]`).
 -/
 
 namespace Nonject.Examples
@@ -87,5 +90,21 @@ def castInt : SiteSpec where
   name := "an integer with a cast (PostgreSQL)"
   fmt := Blocks.Sql.postgres.format
   parts := ["SELECT * FROM orders WHERE id = ", .hole Blocks.Sql.integer, "::int"]
+
+def userLookupSqlite : SiteSpec where
+  name := "userLookup (SQLite, quote doubling + integer)"
+  fmt := Blocks.Sql.sqlite.format
+  parts := ["SELECT * FROM users WHERE name = '", .hole Blocks.Sql.quoteDoubling, "' AND id = ",
+    .hole Blocks.Sql.integer]
+
+def userLookupSqliteBackslash : SiteSpec where
+  name := "userLookup (SQLite, backslash escaping)"
+  fmt := Blocks.Sql.sqlite.format
+  parts := ["SELECT * FROM users WHERE name = '", .hole Blocks.Sql.backslashEscape, "'"]
+
+def tableNameBracket : SiteSpec where
+  name := "a table name in [...] (SQLite)"
+  fmt := Blocks.Sql.sqlite.format
+  parts := ["SELECT * FROM [", .hole Blocks.Sql.quoteDoubling, "]"]
 
 end Nonject.Examples

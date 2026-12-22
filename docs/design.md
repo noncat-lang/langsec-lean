@@ -147,7 +147,7 @@ the consumer does with the content of a data leaf:
 Nobody has to specify the output language. The consumer's code *is* its
 definition, and an agent models it the way it already models encoders:
 
-* **Target systems** (PostgreSQL, MySQL, `sh -c`, HTML) are building blocks of
+* **Target systems** (PostgreSQL, MySQL, SQLite, `sh -c`, HTML) are building blocks of
   the library.
 * **Consumer code** is translated into a composition of **building blocks**
   that mirror the string operations it uses: `lines`, `split(",")`,
@@ -612,7 +612,11 @@ values too (`orderByIdInt`). The lexer still reads `-` as an operator after a wo
 does not tell `LIMIT -5` from `price -5`. PostgreSQL reads `-5::int` as `-(5::int)`, so a
 cast after such a number is an error of the block; the number's token covers the blanks
 after it, so that `5` and `-5` leave the lexer in the same state. CI compares each such
-query with the same query with parentheses around the number, on both databases.
+query with the same query with parentheses around the number, on every database.
+
+SQLite is a third dialect of the SQL block. It has no version 1 oracle; CI compares
+strings, quoted identifiers, numbers and comments directly with the library that Python's
+`sqlite3` uses.
 
 ### Known limits
 
