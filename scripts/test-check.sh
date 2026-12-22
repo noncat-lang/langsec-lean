@@ -88,7 +88,8 @@ assert r["dialect"] == "sh -c command line", r
 assert "sorryAx" in r["axioms"], r
 PY
 
-# --kernel: proved sites are confirmed by the kernel.
+# --kernel: proved sites and counterexamples are confirmed by the kernel, with a
+# theorem to keep.
 out=$(lake exe check --json --kernel LangSec.Examples.AdHoc || true)
 python3 - "$out" <<'PY'
 import json, sys
@@ -96,28 +97,42 @@ reports = json.loads(sys.argv[1])
 proved = [r for r in reports if r["status"] == "proved"]
 assert len(proved) == 10, [r["decl"] for r in proved]
 for r in reports:
-    assert (r.get("kernel") == "checked") == (r["status"] == "proved"), r
+    checked = r["status"] in ("proved", "counterexample")
+    assert (r.get("kernel") == "checked") == checked, r
+    if checked:
+        thm = "sound_of_isProved" if r["status"] == "proved" else "not_sound_of_refutes"
+        assert thm in r["theorem"], r
+PY
+# A counterexample of an inner site: the theorem is about the inner site.
+out=$(lake exe check --json --kernel LangSec.Examples.UrlSpecs || true)
+python3 - "$out" <<'PY'
+import json, sys
+r = {r["decl"]: r for r in json.loads(sys.argv[1])}["LangSec.Examples.userLinkComponent"]
+assert r["status"] == "counterexample" and r["kernel"] == "checked" and r["path"] == [0], r
+assert "not_sound_at _ [0]" in r["theorem"] and '".."' in r["theorem"], r
 PY
 
-# A guard whose compiled code (implemented_by) is not its definition: proved
-# without --kernel, not confirmed with it.
+# Guards whose compiled code (implemented_by) is not their definition: proved and a
+# counterexample without --kernel, neither confirmed with it.
 lake build CheckFixtures.KernelMismatch >/dev/null
 out=$(lake exe check --json CheckFixtures.KernelMismatch || true)
 python3 - "$out" <<'PY'
 import json, sys
-[r] = json.loads(sys.argv[1])
-assert r["status"] == "proved" and "kernel" not in r, r
+r = {r["decl"]: r for r in json.loads(sys.argv[1])}
+assert r["kernelMismatch"]["status"] == "proved" and "kernel" not in r["kernelMismatch"], r
+assert r["kernelMismatchCx"]["status"] == "counterexample", r
 PY
 if lake exe check --kernel CheckFixtures.KernelMismatch >/dev/null; then
-  echo "FAIL check --kernel: exit code 0 for a site the kernel does not confirm"
+  echo "FAIL check --kernel: exit code 0 for sites the kernel does not confirm"
   exit 1
 fi
 out=$(lake exe check --json --kernel CheckFixtures.KernelMismatch || true)
 python3 - "$out" <<'PY'
 import json, sys
-[r] = json.loads(sys.argv[1])
-assert r["status"] == "not-proved" and r["kernel"] == "failed", r
-assert r["reason"].startswith("the kernel did not confirm the verdict"), r
+r = {r["decl"]: r for r in json.loads(sys.argv[1])}
+for d, what in [("kernelMismatch", "the verdict"), ("kernelMismatchCx", "the counterexample")]:
+    assert r[d]["status"] == "not-proved" and r[d]["kernel"] == "failed", r[d]
+    assert r[d]["reason"].startswith(f"the kernel did not confirm {what}"), r[d]
 PY
 
 # An unknown option is a usage error.

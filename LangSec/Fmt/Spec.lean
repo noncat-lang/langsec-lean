@@ -330,6 +330,10 @@ structure Counterexample (F : Format) where
   outcome : Except F.L.Err (List F.L.Tok)
   /-- The tokens of the same text with harmless values. -/
   intended : List F.L.Tok
+  /-- The harmless values and the values with the attack, of the same form: the
+  evidence for `SiteSpec.not_sound_of_refutes`. -/
+  base : Val := .nil
+  attack : Val := .nil
 
 inductive Verdict (F : Format) where
   | proved (A : Analysis F Hole)
@@ -439,7 +443,7 @@ def parsed (s : SiteSpec) (v : Val) : Except s.fmt.L.Err (List s.fmt.L.Tok) :=
 def searchHole (i : Nat) (n : Nat) : Option (Counterexample s.fmt) :=
   let F := s.fmt
   match bases n with
-  | some (bt, at') =>
+  | some (vb, bt, at') =>
     let free := diffPositions bt at'
     let found := (attackValues F []).filterMap fun a =>
       if !a.all F.C.valid then none else
@@ -448,7 +452,8 @@ def searchHole (i : Nat) (n : Nat) : Option (Counterexample s.fmt) :=
       if !(guardAccepts s.tmpl v) then none else
       let out := s.parsed v
       if sameStructure bt free out then none
-      else some { hole := i, value := a, text := s.render v, outcome := out, intended := bt }
+      else some { hole := i, value := a, text := s.render v, outcome := out, intended := bt,
+                  base := vb, attack := v }
     match found.find? (fun cx => match cx.outcome with
         | .ok toks => toks.any F.marker
         | .error _ => false) with
@@ -459,7 +464,7 @@ where
   /-- Harmless values for every hole, and a second set, such that both texts lex: the
   first pair of candidates that works (a value that fits one place, `a` in a word, may
   not fit another, a number). -/
-  bases (n : Nat) : Option (List s.fmt.L.Tok × List s.fmt.L.Tok) :=
+  bases (n : Nat) : Option (Val × List s.fmt.L.Tok × List s.fmt.L.Tok) :=
     let F := s.fmt
     let cands (h : Hole) : List (List Char) :=
       ((sampleCands F).filter fun v => (h.guard.branchFor v).isSome && v.all F.C.valid).eraseDups
@@ -476,9 +481,9 @@ where
       cs.getD i []
     let ks := List.range (sampleCands F).length
     (ks.flatMap fun k1 => (ks.filter (· != k1)).map fun k2 => (k1, k2)).findSome? fun (k1, k2) =>
-      match s.parsed (valsFor (fun h => pick k1 h) n s.tmpl),
-          s.parsed (valsFor (fun h => pick2 k1 k2 h) n s.tmpl) with
-      | .ok bt, .ok at' => some (bt, at')
+      let vb := valsFor (fun h => pick k1 h) n s.tmpl
+      match s.parsed vb, s.parsed (valsFor (fun h => pick2 k1 k2 h) n s.tmpl) with
+      | .ok bt, .ok at' => some (vb, bt, at')
       | _, _ => none
   /-- Whether the guards let the values through (decidable form of `Accepted`). -/
   guardAccepts : Tmpl Hole → Val → Bool
@@ -655,6 +660,121 @@ the guards let through, the text lexes to that skeleton filled with the values (
 back). -/
 def Sound : Prop :=
   ∃ A : Analysis s.fmt Hole, ∀ v, s.Accepted v → s.lexOf v = .ok (A.expected (guardSem s.fmt).read v)
+
+/-! ## Counterexamples as theorems -/
+
+/-- Lists of values the guards let through (decidable form of `AccList`). -/
+def accListB (ok : Val → Bool) (ne : Bool) : Val → Bool
+  | .inil => !ne
+  | .icons x rest => ok x && accListB ok false rest
+  | _ => false
+
+/-- Values the guards let through (decidable form of `AccV` for `guardSem`). -/
+def accB (F : Format) : Tmpl Hole → Val → Bool
+  | .nil, .nil => true
+  | .lit _ k, v => accB F k v
+  | .hole h k, .str x v => ((h.guard.branchFor x).isSome && x.all F.C.valid) && accB F k v
+  | .rep _ ne _ body k, .rep items v => accListB (accB F body) ne items && accB F k v
+  | _, _ => false
+
+theorem accListB_sound {ok : Val → Bool} {p : Val → Prop} (hp : ∀ x, ok x = true → p x) :
+    ∀ (ne : Bool) (v : Val), accListB ok ne v = true → AccList p ne v := by
+  intro ne v
+  induction v generalizing ne with
+  | inil => intro h; simpa [accListB, AccList] using h
+  | icons x r _ ihr =>
+    intro h
+    simp only [accListB, Bool.and_eq_true] at h
+    exact ⟨hp x h.1, ihr false h.2⟩
+  | _ => intro h; simp [accListB] at h
+
+theorem accB_sound (F : Format) :
+    ∀ (t : Tmpl Hole) (v : Val), accB F t v = true → AccV (guardSem F).acc t v := by
+  intro t
+  induction t with
+  | nil => intro v h; cases v <;> simp_all [accB, AccV]
+  | lit cs k ih => intro v h; exact ih v h
+  | hole hl k ih =>
+    intro v h
+    cases v with
+    | str x v =>
+      simp only [accB, Bool.and_eq_true, List.all_eq_true] at h
+      obtain ⟨⟨hb, hv⟩, hk⟩ := h
+      exact ⟨⟨hv, hb⟩, ih v hk⟩
+    | _ => simp [accB] at h
+  | rep j ne sep body k ihb ihk =>
+    intro v h
+    cases v with
+    | rep items v =>
+      simp only [accB, Bool.and_eq_true] at h
+      exact ⟨accListB_sound (fun x hx => ihb x hx) ne items h.1, ihk v h.2⟩
+    | _ => simp [accB] at h
+
+/-- The kinds of the tokens of a lexing; `none` for a lexer error. -/
+def shapesOf {F : Format} : Except F.L.Err (List F.L.Tok) → Option (List String)
+  | .ok ts => some (ts.map F.shape)
+  | .error _ => none
+
+/-- Whether two values refute (R): the guards let both through, they have the same form,
+and their texts lex to tokens of other kinds, or one of them does not lex. -/
+def refutes (v v' : Val) : Bool :=
+  accB s.fmt s.tmpl v && accB s.fmt s.tmpl v' && v.like v' &&
+    decide (shapesOf (s.lexOf v) ≠ shapesOf (s.lexOf v'))
+
+/-- **A counterexample means that (R) fails.** No skeleton fits both values: a skeleton
+gives values of the same form tokens of the same kinds (`fill_shapes`). `refutes` is a
+closed boolean equation for concrete values, so the kernel checks it by evaluation:
+
+    theorem homepage_insecure : ¬ homepage.Sound :=
+      SiteSpec.not_sound_of_refutes _ v v' (by decide +kernel)
+
+with the values `lake exe check --kernel` prints. Unlike the verdict, this does not
+evaluate the counterexample search. -/
+theorem not_sound_of_refutes (v v' : Val) (h : s.refutes v v' = true) : ¬ s.Sound := by
+  rintro ⟨A, hA⟩
+  simp only [refutes, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, hl⟩, hne⟩ := h
+  rw [hA v (accB_sound _ _ _ h1), hA v' (accB_sound _ _ _ h2)] at hne
+  exact hne (congrArg some (fill_shapes _ _ _ _ _ _ hl))
+
+/-- The inner site of the nested hole `i`, as `problem` checks it. -/
+def innerAt? (i : Nat) : Option SiteSpec :=
+  (s.nests.find? (·.hole == i)).bind fun n =>
+    ((s.guards[n.hole]?).bind Guard.codec?).map (s.innerSite n)
+
+/-- The inner site along a path of nested holes, outermost first. -/
+def innerPath? : SiteSpec → List Nat → Option SiteSpec
+  | s, [] => some s
+  | s, i :: p => (s.innerAt? i).bind fun t => innerPath? t p
+
+/-- Whether two values refute (R) for the inner site along `p`. -/
+def refutesAt (p : List Nat) (v v' : Val) : Bool :=
+  match s.innerPath? p with
+  | some t => t.refutes v v'
+  | none => false
+
+/-- **An inner counterexample means that (R) fails for the inner site**: the inner
+consumer reads the inner text, as the outer layer gives it back, with tokens that depend
+on the values. -/
+theorem not_sound_at (p : List Nat) (v v' : Val) (h : s.refutesAt p v v' = true) :
+    ∃ t, s.innerPath? p = some t ∧ ¬ t.Sound := by
+  unfold refutesAt at h
+  split at h
+  · rename_i t ht
+    exact ⟨t, ht, t.not_sound_of_refutes v v' h⟩
+  · contradiction
+
+/-- The evidence for a counterexample verdict: the path of nested holes to the site
+with the counterexample (empty for the site itself), the harmless values and the values
+with the attack. -/
+def refutation : Nat → SiteSpec → Option (List Nat × Val × Val)
+  | 0, _ => none
+  | n + 1, s =>
+    match s.verdict with
+    | .counterexample cx => some ([], cx.base, cx.attack)
+    | .innerCounterexample i _ =>
+      (s.innerAt? i).bind fun t => (refutation n t).map fun (p, v, v') => (i :: p, v, v')
+    | _ => none
 
 /-- **A kernel-checked verdict.** `s.verdict.isProved = true` is a closed boolean
 equation, so the kernel can check it by evaluation:

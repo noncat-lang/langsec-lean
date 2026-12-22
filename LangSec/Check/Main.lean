@@ -25,10 +25,13 @@ Finds every declaration of type `LangSec.Fmt.SiteSpec` defined in the given modu
 The verdict is computed by running `SiteSpec.verdict`, the same function the
 soundness theorem is about.
 
-With `--kernel`, every proved site is also checked by the Lean kernel
-(`Check.kernelCheck`): the kernel evaluates `s.verdict.isProved` itself and accepts
-the theorem `s.Sound`, so the verdict no longer rests on the compiled code. A site
-the kernel does not confirm is reported as not proved. This takes from under a
+With `--kernel`, the Lean kernel checks every proved site (`Check.kernelCheck`): it
+evaluates `s.verdict.isProved` itself and accepts the theorem `s.Sound`. It also checks
+every counterexample (`Check.kernelRefute`): from the two value sets of the search it
+accepts `¬ s.Sound` (`SiteSpec.not_sound_of_refutes`), or the same for the inner site
+(`SiteSpec.not_sound_at`). These verdicts then no longer rest on the compiled code, and
+the report gives the theorem to keep. A verdict the kernel does not confirm is
+reported as not proved. This takes from under a
 second to some ten seconds per site, and a few GB of memory for the larger blocks.
 
 Exit code: 0 if every site is proved, 1 otherwise, 2 on a usage error.
@@ -141,25 +144,48 @@ def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report
         details := [s!"inner site of hole {hole}: {detail}"]
         fields := [("hole", Json.num hole), ("inner", Json.str detail)] }
 
-def reportOf (env : Environment) (decl : Name) (forbidden : Array Name) : Except String Report :=
-  (evalAs1 Fmt.SiteSpec env decl).map fun spec => reportFmt decl spec forbidden
-
 /-- Adds the kernel's check of `r.decl.Sound` to the report of a proved site. -/
 def withKernel (env : Environment) (r : Report) : IO Report := do
   match ← kernelCheck env r.decl with
   | .ok ms =>
     return { r with
       details := r.details ++ [s!"kernel: {r.decl}.Sound checked ({ms} ms)"]
-      fields := r.fields ++ [("kernel", Json.str "checked"), ("kernelMs", Json.num ms)] }
-  | .error e =>
+      fields := r.fields ++ [("kernel", Json.str "checked"), ("kernelMs", Json.num ms),
+        ("theorem", Json.str (keepSound r.decl))] }
+  | .error e => return notConfirmed r "the verdict" e
+
+where
+  notConfirmed (r : Report) (what e : String) : Report :=
     let first := (e.splitOn "\n").headD e
-    let reason := s!"the kernel did not confirm the verdict ({first}): the compiled code \
+    let reason := s!"the kernel did not confirm {what} ({first}): the compiled code \
       and the definitions differ (implemented_by, extern), or the kernel hit a limit"
-    return { r with
+    { r with
       status := "not-proved"
       details := [reason]
       fields := [("reason", Json.str reason), ("kernel", Json.str "failed"),
         ("kernelError", Json.str e)] }
+
+/-- Adds the kernel's check that the counterexample refutes (R) to the report of a
+counterexample: `¬ s.Sound` (or, for an inner site, `¬ t.Sound` for the inner site `t`)
+from the two value sets of the search. -/
+def withKernelCx (env : Environment) (s : Fmt.SiteSpec) (r : Report) : IO Report := do
+  let some (path, v, v') := s.refutation 16
+    | return withKernel.notConfirmed r "the counterexample" "no values to check"
+  let site := if path.isEmpty then s!"{r.decl}" else s!"the inner site {path} of {r.decl}"
+  -- Checked as compiled code first: a difference only in what the consumer's parser
+  -- makes of the tokens (`normalize`) does not refute (R).
+  unless s.refutesAt path v v' do
+    return withKernel.notConfirmed r "the counterexample"
+      "the values do not lex to tokens of other kinds; they differ only in content of \
+       the same kind or after the consumer's parser (normalize)"
+  match ← kernelRefute env r.decl path v v' with
+  | .ok ms =>
+    return { r with
+      details := r.details ++ [s!"kernel: (R) fails for {site}, checked ({ms} ms)"]
+      fields := r.fields ++ [("kernel", Json.str "checked"), ("kernelMs", Json.num ms),
+        ("path", toJson path),
+        ("theorem", Json.str (keepRefute r.decl path v v'))] }
+  | .error e => return withKernel.notConfirmed r "the counterexample" e
 
 def usage : String :=
   "usage: lake exe check [--json] [--kernel] Module...\n" ++
@@ -192,9 +218,14 @@ def run (args : List String) : IO UInt32 := do
   let mut reports : Array Report := #[]
   for decl in decls do
     let forbidden ← forbiddenAxioms env decl
-    match reportOf env decl forbidden with
-    | .ok r =>
-      let r ← if kernel && r.proved then withKernel env r else pure r
+    match evalAs1 Fmt.SiteSpec env decl with
+    | .ok spec =>
+      let r := reportFmt decl spec forbidden
+      let r ←
+        if !kernel then pure r
+        else if r.proved then withKernel env r
+        else if r.status == "counterexample" then withKernelCx env spec r
+        else pure r
       reports := reports.push r
     | .error e =>
       reports := reports.push
