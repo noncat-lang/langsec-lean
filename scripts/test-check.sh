@@ -137,6 +137,8 @@ for r in reports:
     if checked:
         thm = "sound_of_isProved" if r["status"] == "proved" else "not_sound_of_refutes"
         assert thm in r["theorem"], r
+    if r["status"] == "counterexample":
+        assert r["refutes"] == "Sound", r
 # A lossy guard: the report says which characters are dropped.
 r = next(r for r in reports if r["decl"].endswith(".downloadDropControls"))
 assert "hole 0 is lossy: '\\x00', '\\x01', '\\x02' and 30 more dropped" in r["note"], r
@@ -157,6 +159,21 @@ assert "not_sound_at _ [0]" in r["theorem"] and '".."' in r["theorem"], r
 assert rs["Nonject.Examples.imageSrcset"]["kernel"] == "checked", rs["Nonject.Examples.imageSrcset"]
 r = rs["Nonject.Examples.imageSrcsetEncodeUri"]
 assert r["kernel"] == "checked" and r["path"] == [0] and '"/img/x%20,"' in r["theorem"], r
+PY
+
+# Counterexamples that show only in what the consumer's parser makes of the tokens
+# (normalize): the kernel refutes SoundNorm, not (R), and the report says so.
+out=$(lake exe check --json --kernel NonjectTest.Fmt.Refute || true)
+python3 - "$out" <<'PY'
+import json, sys
+rs = {r["decl"].split(".")[-1]: r for r in json.loads(sys.argv[1])}
+for d, path, thm in [("lastCell", [], "not_soundNorm_of_refutes _"),
+                     ("rowAttribute", [0], "not_soundNorm_at _ [0]")]:
+    r = rs[d]
+    assert r["status"] == "counterexample" and r["kernel"] == "checked", r
+    assert r["refutes"] == "SoundNorm" and r["path"] == path and thm in r["theorem"], r
+# Proved is about the tokens before normalize.
+assert rs["firstCell"]["status"] == "proved" and rs["firstCell"]["kernel"] == "checked", rs
 PY
 
 # Guards whose compiled code (implemented_by) is not their definition: proved and a

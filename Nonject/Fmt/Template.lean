@@ -57,7 +57,10 @@ structure Format where
   /-- Whole values to try in counterexample search. -/
   attacks : List String := []
   /-- What the consumer's parser makes of the tokens, as tokens: for example, dropping
-  trailing empty fields. Used only to confirm counterexamples, never in a proof. -/
+  trailing empty fields. Used only to find and confirm counterexamples: a proof is about
+  the tokens before it. So if it drops or merges tokens depending on their content, give
+  those tokens a kind of their own (as `Java.split` does for empty fields), or a site can
+  be proved although the consumer's result varies (`SiteSpec.SoundNorm`). -/
   normalize : List L.Tok → List L.Tok := id
   /-- The kind of a token, for comparing tokens whose content may differ. -/
   shape : L.Tok → String := fun _ => ""

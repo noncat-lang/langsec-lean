@@ -175,24 +175,30 @@ where
 
 /-- Adds the kernel's check that the counterexample refutes (R) to the report of a
 counterexample: `¬ s.Sound` (or, for an inner site, `¬ t.Sound` for the inner site `t`)
-from the two value sets of the search. -/
+from the two value sets of the search. If they differ only in what the consumer's parser
+makes of the tokens (`normalize`), (R) is not refuted: the check is then of
+`¬ s.SoundNorm`, and the report says so. -/
 def withKernelCx (env : Environment) (s : Fmt.SiteSpec) (r : Report) : IO Report := do
   let some (path, v, v') := s.refutation 16
     | return withKernel.notConfirmed r "the counterexample" "no values to check"
   let site := if path.isEmpty then s!"{r.decl}" else s!"the inner site {path} of {r.decl}"
-  -- Checked as compiled code first: a difference only in what the consumer's parser
-  -- makes of the tokens (`normalize`) does not refute (R).
-  unless s.refutesAt path v v' do
+  -- Checked as compiled code first, to know which of the two properties fails.
+  let norm := !s.refutesAt path v v'
+  if norm && !s.refutesNormAt path v v' then
     return withKernel.notConfirmed r "the counterexample"
-      "the values do not lex to tokens of other kinds; they differ only in content of \
-       the same kind or after the consumer's parser (normalize)"
-  match ← kernelRefute env r.decl path v v' with
+      "the values give tokens of the same kinds, before and after the consumer's parser \
+       (normalize); only their content differs"
+  let what := if norm then
+      s!"what the consumer's parser makes of the tokens (normalize) depends on the values \
+        (SoundNorm fails) for {site}"
+    else s!"(R) fails for {site}"
+  match ← kernelRefute env r.decl path v v' norm with
   | .ok ms =>
     return { r with
-      details := r.details ++ [s!"kernel: (R) fails for {site}, checked ({ms} ms)"]
+      details := r.details ++ [s!"kernel: {what}, checked ({ms} ms)"]
       fields := r.fields ++ [("kernel", Json.str "checked"), ("kernelMs", Json.num ms),
-        ("path", toJson path),
-        ("theorem", Json.str (keepRefute r.decl path v v'))] }
+        ("path", toJson path), ("refutes", Json.str (if norm then "SoundNorm" else "Sound")),
+        ("theorem", Json.str (keepRefute r.decl path v v' norm))] }
   | .error e => return withKernel.notConfirmed r "the counterexample" e
 
 def usage : String :=

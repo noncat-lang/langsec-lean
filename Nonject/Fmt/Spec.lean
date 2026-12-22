@@ -732,6 +732,37 @@ back). -/
 def Sound : Prop :=
   ∃ A : Analysis s.fmt Hole, ∀ v, s.Accepted v → s.lexOf v = .ok (A.expected (guardSem s.fmt).read v)
 
+/-- (R) for what the consumer's parser makes of the tokens (`Format.normalize`): there is
+one skeleton such that for all values the guards let through, the *normalised* tokens are
+that skeleton filled with the values.
+
+Neither property implies the other. A reader that drops empty cells gives a row whose
+cell is empty fewer cells: its tokens follow a skeleton, its result does not. With
+`normalize = id` the two are the same (`soundNorm_iff_sound`); in general `Sound` gives
+`SoundNorm` if a normalised skeleton is a skeleton (`Sound.soundNorm`). -/
+def SoundNorm : Prop :=
+  ∃ A : Analysis s.fmt Hole, ∀ v, s.Accepted v →
+    s.parsed v = .ok (A.expected (guardSem s.fmt).read v)
+
+variable {s} in
+theorem Sound.soundNorm (h : s.Sound)
+    (hn : ∀ A : Analysis s.fmt Hole, ∃ B : Analysis s.fmt Hole, ∀ v, s.Accepted v →
+      s.fmt.normalize (A.expected (guardSem s.fmt).read v) =
+        B.expected (guardSem s.fmt).read v) : s.SoundNorm := by
+  obtain ⟨A, hA⟩ := h
+  obtain ⟨B, hB⟩ := hn A
+  refine ⟨B, fun v hv => ?_⟩
+  rw [parsed, hA v hv, ← hB v hv]
+  rfl
+
+theorem soundNorm_iff_sound (hn : ∀ ts, s.fmt.normalize ts = ts) : s.SoundNorm ↔ s.Sound := by
+  have h : ∀ v, s.parsed v = s.lexOf v := fun v => by
+    unfold parsed
+    cases s.lexOf v with
+    | ok ts => exact congrArg Except.ok (hn ts)
+    | error e => rfl
+  simp only [SoundNorm, Sound, h]
+
 /-! ## Counterexamples as theorems -/
 
 /-- Lists of values the guards let through (decidable form of `AccList`). -/
@@ -808,6 +839,21 @@ theorem not_sound_of_refutes (v v' : Val) (h : s.refutes v v' = true) : ¬ s.Sou
   rw [hA v (accB_sound _ _ _ h1), hA v' (accB_sound _ _ _ h2)] at hne
   exact hne (congrArg some (fill_shapes _ _ _ _ _ _ hl))
 
+/-- Like `refutes`, for what the consumer's parser makes of the tokens. -/
+def refutesNorm (v v' : Val) : Bool :=
+  accB s.fmt s.tmpl v && accB s.fmt s.tmpl v' && v.like v' &&
+    decide (shapesOf (s.parsed v) ≠ shapesOf (s.parsed v'))
+
+/-- **A counterexample after `normalize` means that `SoundNorm` fails.** It says nothing
+about (R): the tokens before `normalize` may follow a skeleton. -/
+theorem not_soundNorm_of_refutes (v v' : Val) (h : s.refutesNorm v v' = true) :
+    ¬ s.SoundNorm := by
+  rintro ⟨A, hA⟩
+  simp only [refutesNorm, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, hl⟩, hne⟩ := h
+  rw [hA v (accB_sound _ _ _ h1), hA v' (accB_sound _ _ _ h2)] at hne
+  exact hne (congrArg some (fill_shapes _ _ _ _ _ _ hl))
+
 /-- The inner site of the nested hole `i`, as `problem` checks it. -/
 def innerAt? (i : Nat) : Option SiteSpec :=
   (s.nests.find? (·.hole == i)).bind fun n =>
@@ -833,6 +879,20 @@ theorem not_sound_at (p : List Nat) (v v' : Val) (h : s.refutesAt p v v' = true)
   split at h
   · rename_i t ht
     exact ⟨t, ht, t.not_sound_of_refutes v v' h⟩
+  · contradiction
+
+/-- Like `refutesAt`, for what the inner consumer's parser makes of the tokens. -/
+def refutesNormAt (p : List Nat) (v v' : Val) : Bool :=
+  match s.innerPath? p with
+  | some t => t.refutesNorm v v'
+  | none => false
+
+theorem not_soundNorm_at (p : List Nat) (v v' : Val) (h : s.refutesNormAt p v v' = true) :
+    ∃ t, s.innerPath? p = some t ∧ ¬ t.SoundNorm := by
+  unfold refutesNormAt at h
+  split at h
+  · rename_i t ht
+    exact ⟨t, ht, t.not_soundNorm_of_refutes v v' h⟩
   · contradiction
 
 /-- The evidence for a counterexample verdict: the path of nested holes to the site
