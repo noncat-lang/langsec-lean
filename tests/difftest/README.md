@@ -29,3 +29,4 @@ lines and answers with the text the program builds. Sites made for these tests a
 | `drop_controls.py` | escapes `"` and `\`, drops control characters | yes; not with `keep-tab` |
 | `content_disposition_reader.py` | a strict reader of `Content-Disposition` values (consumer) | yes |
 | `sse_reader.py` | server-sent events by the HTML standard's algorithm (consumer) | yes |
+| `csv_log.py` | a CSV record as a log line, fields without line breaks (whole site) | yes |

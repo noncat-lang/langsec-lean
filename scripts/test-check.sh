@@ -130,7 +130,7 @@ python3 - "$out" <<'PY'
 import json, sys
 reports = json.loads(sys.argv[1])
 proved = [r for r in reports if r["status"] == "proved"]
-assert len(proved) == 12, [r["decl"] for r in proved]
+assert len(proved) == 13, [r["decl"] for r in proved]
 for r in reports:
     checked = r["status"] in ("proved", "counterexample")
     assert (r.get("kernel") == "checked") == checked, r

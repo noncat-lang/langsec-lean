@@ -249,9 +249,13 @@ attribute (`<a href="/s?q=` + html(urlenc(v)) + `">`).
   checked for the texts the inner site can write, not for every text: the outer
   hole's guard (`nestGuard`) is a validator for `Tmpl.textRegex` of the inner
   template, an expression built from its constant text and an expression for each
-  guard's output (`Guard.outRegex`: a validator writes what its condition matches,
-  an encoder its replacements, its escapes and the characters it leaves: `json_encode`
-  writes `"` only after a backslash). `SiteSpec.nest_raw_accepted` proves that every text
+  guard's output (`Guard.outRegex`). For a branch that is the image of its condition
+  under its codec (`Codec.image`): each character class of the condition is replaced by
+  what the codec writes for its characters (themselves, replacements, escapes). A
+  validator writes what its condition matches; `json_encode` writes `"` only after a
+  backslash; a CSV field without line breaks, quoted, is `"([^\r\n"]|"")*"`, so the record
+  is safe in a log line. The image ignores that an earlier branch took some of the
+  values; that only makes it larger. `SiteSpec.nest_raw_accepted` proves that every text
   the inner site writes passes that validator, which is the hypothesis of
   `nest_sound`. A counterexample is searched with texts the inner site writes
   (`SiteSpec.textWith`), so it is a real text, not one of the expression's.
@@ -556,6 +560,8 @@ The acceptance examples are in `Nonject/Examples/AdHoc.lean`
 | `csv.writer` / `csv.reader`, rows and fields | proved |
 | server-sent event, `data` lines as Spring writes them (`\r\n` as a unit) | proved |
 | the same, only `\n` handled | counterexample `"\r"` |
+| a CSV record as a log line, fields without line breaks | proved |
+| the same, line breaks allowed | counterexample |
 | a report line without a reader, format assumed | counterexample, with the assumption and lint hints |
 | the same, no contract | not proved (no contract), exit code 1 |
 
@@ -719,6 +725,10 @@ undoes it before it reads the script.
   `UriUtils.encodePathSegment`, `srcset`.
 * **Lossy layers in a nest** are supported when all branches of the outer guard
   share one codec; otherwise the nested site is *not proved*.
+* **A token of its own at the end of the text**: if the last hole's token is followed by
+  one that only the end of the text gives (`eor` of `csv.reader` for a record without a
+  line break at its end), the site is *not proved*. With constant text after the hole
+  (`AdHoc.csvLog`) it can be.
 * **`csv.writer` with one empty field**: the writer's special case (`""`) is a
   separate guard (`Py.csvOnlyField`); with the general field guard, a row of
   one empty field reads as an empty row (a counterexample, correctly).

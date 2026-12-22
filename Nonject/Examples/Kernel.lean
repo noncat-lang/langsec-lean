@@ -94,6 +94,10 @@ theorem pyCsvRow_sound : AdHoc.pyCsvRow.Sound :=
 theorem downloadDropControls_sound : AdHoc.downloadDropControls.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
 
+/-- Ad hoc: a CSV record without line breaks, written as it is into a log line. -/
+theorem csvLog_sound : AdHoc.csvLog.Sound :=
+  SiteSpec.sound_of_isProved _ (by decide +kernel)
+
 /-- Ad hoc: the data of a server-sent event, `\r\n` as one line break. -/
 theorem sseData_sound : AdHoc.sseData.Sound :=
   SiteSpec.sound_of_isProved _ (by decide +kernel)
