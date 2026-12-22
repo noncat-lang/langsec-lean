@@ -64,6 +64,15 @@ expect() {
 
 expect 0 Consumer.Python Consumer.Python.findCustomer python3 python/adapter.py escape_literal
 expect 0 Consumer.Python Consumer.Python.listOrders python3 python/adapter.py is_page_number
+# The whole query, built by the real function.
+expect_site() {
+  lake exe difftest --site --max-mismatches 1 "$1" "$2" -- "${@:3}" >/dev/null 2>&1 \
+    || { echo "FAIL difftest --site $2"; fail=1; }
+}
+expect_site Consumer.Python Consumer.Python.findCustomer python3 python/adapter.py find_customer
+expect_site Consumer.Python Consumer.Python.listOrders python3 python/adapter.py list_orders
+expect_site Consumer.Python Consumer.Python.findOrderByRef python3 python/adapter.py find_order_by_ref
+
 expect 0 Consumer.Java Consumer.Java.findByCustomer java -cp "$java_cp" Adapter escapeMysql
 expect 0 Consumer.Java Consumer.Java.findById java -cp "$java_cp" Adapter isOrderId
 expect 0 Consumer.JavaHtml Consumer.JavaHtml.greeting java -cp "$java_cp" Adapter escapeHtml
