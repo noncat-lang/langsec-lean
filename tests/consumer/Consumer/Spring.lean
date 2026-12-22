@@ -13,6 +13,12 @@ import Nonject
 * `badge`: counterexample (an unquoted attribute value: white space ends it and starts a
   new attribute).
 * `website`: not proved (the value could choose the URL scheme).
+
+`imageUrl` builds a URL path with `UriUtils.encodePathSegment`, which the app's own
+Tomcat then reads (`Blocks.Url.refPathParams`):
+
+* `imageUrl`: counterexample (`;` stays, and Tomcat and Spring read what follows it as
+  parameters of the segment: `/img/x;y.png` is the file `x`).
 -/
 
 namespace Consumer.Spring
@@ -48,5 +54,10 @@ def website : Fmt.SiteSpec where
   name := "spring: ShopController.website"
   fmt := Blocks.Html.document.format
   parts := ["<a rel=\"nofollow\" href=\"", .hole Blocks.Html.springHtmlEscape, "\">website</a>"]
+
+def imageUrl : Fmt.SiteSpec where
+  name := "spring: ShopController.imageUrl"
+  fmt := Blocks.Url.refPathParams.format
+  parts := ["/img/", .hole Blocks.Url.springEncodePathSegment, ".png"]
 
 end Consumer.Spring

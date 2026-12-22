@@ -1,11 +1,17 @@
 package example;
 
+import java.nio.charset.StandardCharsets;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.HtmlUtils;
+import org.springframework.web.util.UriUtils;
 
-/** Builds HTML with + and Spring's HtmlUtils, the way many controllers do. */
+/**
+ * Builds HTML with + and Spring's HtmlUtils, the way many controllers do; and a URL path
+ * with UriUtils.encodePathSegment, which the app then serves itself.
+ */
 @RestController
 public class ShopController {
 
@@ -38,5 +44,17 @@ public class ShopController {
   @GetMapping(value = "/website", produces = "text/html")
   public String website(@RequestParam String url) {
     return "<a rel=\"nofollow\" href=\"" + HtmlUtils.htmlEscape(url) + "\">website</a>";
+  }
+
+  /** The link to an image: /img/NAME.png. */
+  @GetMapping(value = "/imgurl", produces = "text/plain")
+  public String imageUrl(@RequestParam String name) {
+    return "/img/" + UriUtils.encodePathSegment(name, StandardCharsets.UTF_8) + ".png";
+  }
+
+  /** The image file the app would serve for /img/FILE: the file name as Spring reads it. */
+  @GetMapping(value = "/img/{file}", produces = "text/plain")
+  public String image(@PathVariable String file) {
+    return file;
   }
 }

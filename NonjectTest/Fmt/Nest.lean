@@ -121,7 +121,10 @@ def sshPrefixed : SiteSpec where
 #guard status cronOpaqueData == "proved"
 #guard status sshQuoted == "proved"
 #guard status sshInnerRaw == "counterexample"
-#guard status sshOuterRaw == "counterexample"
+-- The remote command as it is: its texts are `ls -l` and one quoted word, which the
+-- local shell splits into three words (ssh joins them again with spaces). No text of
+-- the inner site changes that, but the hole is not one word either.
+#guard status sshOuterRaw == "not-proved"
 #guard status cronPlain == "no-contract"
 #guard status cronOpaque == "not-proved"
 #guard status cronNested == "proved"
