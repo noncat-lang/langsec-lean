@@ -1,3 +1,5 @@
+import Nonject.Core.Lookup
+
 /-!
 # Replacement tables
 
@@ -39,10 +41,33 @@ theorem lookupEntry_eq_none {es : List (Char × List Char)} {c : Char}
     simp only [lookupEntry, hk, ite_false]
     exact ih h.2
 
+/-- `lookupEntry`, for the kernel (`Nonject/Core/Lookup.lean`). -/
+noncomputable def lookupChar (es : List (Char × List Char)) (c : Char) : Option (List Char) :=
+  es.rec none fun e _ ih => (Nat.beq e.1.toNat c.toNat).rec ih (some e.2)
+
+@[simp] theorem lookupChar_eq : ∀ (es : List (Char × List Char)) (c : Char),
+    lookupChar es c = lookupEntry es c
+  | [], _ => rfl
+  | (k, r) :: es, c => by
+    have step : lookupChar ((k, r) :: es) c =
+        (Nat.beq k.toNat c.toNat).rec (lookupChar es c) (some r) := rfl
+    rw [step, lookupChar_eq es c, lookupEntry]
+    by_cases h : k = c
+    · subst h
+      simp
+    · have hn : Nat.beq k.toNat c.toNat = false :=
+        Bool.eq_false_iff.mpr fun hb => h (Char.toNat_inj.mp (Nat.eq_of_beq_eq_true hb))
+      rw [hn]
+      simp [h]
+
+@[csimp] theorem lookupChar_csimp : @lookupChar = @lookupEntry := by
+  funext es c
+  exact lookupChar_eq es c
+
 namespace Table
 
 /-- How `t` writes the character `c`. -/
-def apply (t : Table) (c : Char) : List Char := (lookupEntry t.entries c).getD [c]
+def apply (t : Table) (c : Char) : List Char := (lookupChar t.entries c).getD [c]
 
 /-- How `t` writes a value. -/
 def encode (t : Table) (v : List Char) : List Char := v.flatMap t.apply

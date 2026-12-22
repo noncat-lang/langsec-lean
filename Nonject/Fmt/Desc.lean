@@ -1,4 +1,5 @@
 import Nonject.Fmt.Template
+import Nonject.Core.Lookup
 import Std.Data.HashSet
 import Std.Data.HashMap
 
@@ -259,10 +260,13 @@ variable (D : Desc)
 def dead : StateD :=
   { name := "dead", dflt := .fail "no such state", atEnd := .fail "no such state", hole := false }
 
-def st (q : Nat) : StateD := D.states.getD q dead
+/-- State `q`, or `dead` (`st_eq`), read so that the kernel is fast (`Core.lookupD`). -/
+def st (q : Nat) : StateD := lookupD D.states q dead
+
+theorem st_eq (q : Nat) : D.st q = D.states.getD q dead := lookupD_eq ..
 
 def act (q : Nat) (c : Char) : Act :=
-  match (D.st q).rules.find? (fun r => r.1.contains c) with
+  match (D.st q).rules.find? (fun r => hasChar r.1 c) with
   | some r => r.2
   | none => (D.st q).dflt
 
@@ -383,7 +387,7 @@ def tok (s : Nat) (acc : List Char) : Tok := ⟨(D.st s).kind.getD "", acc⟩
 theorem act_of_not_special {s : Nat} {c : Char} (h : c ∉ D.specials s) :
     D.act s c = (D.st s).dflt := by
   unfold act
-  have : (D.st s).rules.find? (fun r => r.1.contains c) = none := by
+  have : (D.st s).rules.find? (fun r => hasChar r.1 c) = none := by
     rw [List.find?_eq_none]
     intro r hr hc
     apply h

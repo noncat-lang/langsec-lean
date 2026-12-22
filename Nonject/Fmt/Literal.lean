@@ -1,4 +1,7 @@
-import Lean
+import Lean.Elab.Term
+import Lean.Elab.Deriving.ToExpr
+import Lean.Meta.Eval
+import Lean.Util.ShareCommon
 import Nonject.Fmt.Desc
 
 /-!

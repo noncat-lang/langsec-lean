@@ -73,7 +73,7 @@ def apply : Codec → Char → List Char
   | .comp i o, c => o.encode (i.apply c)
   | .after k o, c => (k.apply c).flatMap o.read
   | .esc e t, c =>
-    match lookupEntry t.entries c with
+    match lookupChar t.entries c with
     | some r => r
     | none => if 0x80 ≤ c.toNat then e.text c else [c]
 
@@ -355,19 +355,65 @@ theorem freshN_spec {l : List Char} {x : Char} (h : freshN l = some x) :
 
 /-- The characters to look at for the pair `(r, s)`. -/
 def cands (k : Codec) (r : Regex) (s : C.S) : List Char :=
-  r.mentioned ++ C.specials s ++ k.keys
+  r.firsts.eraseDups.flatMap CClass.chars ++ C.specials s ++ k.keys
 
-/-- Writing `c` from `(r, s)` is safe and leads to a pair in `P`. -/
-def stepOk (k : Codec) (P : List (Regex × C.S)) (r : Regex) (s : C.S) (c : Char) : Bool :=
-  !C.valid c || decide (r.deriv c = .empty) ||
+/-- The same, in groups of characters with the same derivative. An expression can
+mention hundreds of characters (the output alphabet of an encoder), but has only a few
+different derivatives: comparing the expressions is what costs the kernel time and
+memory, so each group computes its derivative once. -/
+def candGroups (k : Codec) (r : Regex) (s : C.S) : List (List Bool × List Char) :=
+  Regex.groups r.firsts.eraseDups (C.cands k r s)
+
+/-- Whether `(r, s)` is in `P`, comparing the small sub-modes first. -/
+def memP (P : List (Regex × C.S)) (r : Regex) (s : C.S) : Bool :=
+  P.any fun x => decide (x.2 = s) && decide (x.1 = r)
+
+theorem memP_iff {P : List (Regex × C.S)} {r : Regex} {s : C.S} :
+    C.memP P r s = true ↔ (r, s) ∈ P := by
+  simp only [memP, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro ⟨x, hx, rfl, rfl⟩
+    exact hx
+  · exact fun h => ⟨_, h, rfl, rfl⟩
+
+/-- The sub-modes that `P` has for the expression `r`. -/
+def statesOf (P : List (Regex × C.S)) (r : Regex) : List C.S :=
+  P.filterMap fun x => if x.1 = r then some x.2 else none
+
+theorem mem_statesOf {P : List (Regex × C.S)} {r : Regex} {s : C.S} (h : s ∈ C.statesOf P r) :
+    (r, s) ∈ P := by
+  simp only [statesOf, List.mem_filterMap] at h
+  obtain ⟨x, hx, he⟩ := h
+  split at he
+  · rename_i hr
+    simp only [Option.some.injEq] at he
+    subst hr he
+    exact hx
+  · contradiction
+
+/-- `c` is written as itself and is not special in `s`: from a place for a value it goes
+to `after s`. -/
+def isPlain (k : Codec) (s : C.S) (c : Char) : Bool :=
+  !hasChar (C.specials s ++ k.keys) c && (!k.hi || Nat.blt c.toNat 0x80)
+
+/-- Writing `c` from `s` is safe and leads to a sub-mode in `T`. A plain character
+need not be run through the lexer. -/
+def stepOk (k : Codec) (s : C.S) (T : List C.S) (c : Char) : Bool :=
+  !C.valid c || if (C.holeCtx s && C.isPlain k s c) = true then decide (C.after s ∈ T) else
     match C.subRun s (k.apply c) with
-    | some (s', out) => decide (out = (k.read c).reverse) && decide ((r.deriv c, s') ∈ P)
+    | some (s', out) => decide (out = (k.read c).reverse) && decide (s' ∈ T)
     | none => false
+
+/-- Writing the characters of a group from `(r, s)` is safe and leads to pairs in `P`. -/
+def groupOk (k : Codec) (P : List (Regex × C.S)) (r : Regex) (s : C.S) : List Char → Bool
+  | [] => true
+  | y :: cs => decide (r.deriv y = .empty) ||
+      (y :: cs).all (C.stepOk k s (C.statesOf P (r.deriv y)))
 
 /-- A character `y` that stands for the plain characters is safe from `(r, s)`. -/
 def plainOk (P : List (Regex × C.S)) (r : Regex) (s : C.S) : Option Char → Bool
   | none => false
-  | some y => decide (r.deriv y = .empty) || (C.holeCtx s && decide ((r.deriv y, C.after s) ∈ P))
+  | some y => decide (r.deriv y = .empty) || (C.holeCtx s && C.memP P (r.deriv y) (C.after s))
 
 /-- The characters that are not candidates are safe from `(r, s)`: one representative
 for them all, or, if the codec escapes characters outside ASCII, one for those inside
@@ -382,7 +428,7 @@ def freshOk (k : Codec) (P : List (Regex × C.S)) (r : Regex) (s : C.S) : Bool :
     | none => false
     | some y => decide (r.deriv y = .empty) ||
         (match k.escOf.bind (C.uesc · s) with
-          | some s' => decide ((r.deriv y, s') ∈ P)
+          | some s' => C.memP P (r.deriv y) s'
           | none => false)
   else C.plainOk P r s (fresh cs)
 
@@ -392,7 +438,7 @@ def nodeOk (k : Codec) (post : List Char) (P : List (Regex × C.S)) (x : Regex �
   (!r.nullable || match C.subRun s post with
     | some (_, out) => decide (out = [])
     | none => false) &&
-  (C.cands k r s).all (C.stepOk k P r s) &&
+  (C.candGroups k r s).all (fun g => C.groupOk k P r s g.2) &&
   C.freshOk k P r s
 
 /-- Every pair of `P` is safe and has its successors in `P`. -/
@@ -411,10 +457,14 @@ def endsOf (post : List Char) (P : List (Regex × C.S)) : List C.S :=
 /-- The successors of a pair (not trusted: `closedSet` checks the result). -/
 def succs (k : Codec) (x : Regex × C.S) : List (Regex × C.S) :=
   let (r, s) := x
-  let viaCands := (C.cands k r s).filterMap fun c =>
-    if C.valid c && r.deriv c != .empty then
-      (C.subRun s (k.apply c)).map fun (s', _) => (r.deriv c, s')
-    else none
+  let viaCands := (C.candGroups k r s).flatMap fun g => match g.2 with
+    | [] => []
+    | y :: _ =>
+      if r.deriv y = .empty then [] else
+        (g.2.filterMap fun c =>
+          if !C.valid c then none
+          else if C.holeCtx s && C.isPlain k s c then some (C.after s)
+          else (C.subRun s (k.apply c)).map (·.1)).eraseDups.map (r.deriv y, ·)
   let plain (y : Option Char) := match y with
     | some y => if r.deriv y != .empty then [(r.deriv y, C.after s)] else []
     | none => []
@@ -433,18 +483,18 @@ def explore (k : Codec) : Nat → Nat → List (Regex × C.S) → List (Regex ×
   | 0, _, _, seen => seen
   | _ + 1, _, [], seen => seen
   | n + 1, b, x :: todo, seen =>
-    if x ∈ seen then explore k n b todo seen
+    if C.memP seen x.1 x.2 then explore k n b todo seen
     else
       let next := C.succs k x
       if b < next.length then seen ++ [x]
-      else explore k n (b - next.length) (todo ++ next.filter (· ∉ seen)) (seen ++ [x])
+      else explore k n (b - next.length) (todo ++ next.filter fun y => !C.memP seen y.1 y.2) (seen ++ [x])
 
 /-- Whether branch `b` is safe in sub-mode `s0`, and if so the sub-modes where it ends. -/
 def branchCheck (b : Branch) (s0 : C.S) : Option (List C.S) :=
   match C.subRun s0 b.pre with
   | some (s1, []) =>
     let P := C.explore b.codec 4000 20000 [(b.cond, s1)] []
-    if (b.cond, s1) ∈ P ∧ C.closedSet b.codec b.post P = true then some (C.endsOf b.post P)
+    if C.memP P b.cond s1 = true ∧ C.closedSet b.codec b.post P = true then some (C.endsOf b.post P)
     else none
   | _ => none
 
@@ -486,25 +536,49 @@ theorem explore_sound {k : Codec} {post : List Char} {P : List (Regex × C.S)}
     have step : ∃ s', C.subRun s (k.apply c) = some (s', (k.read c).reverse) ∧
         (r.deriv c, s') ∈ P := by
       by_cases hcand : c ∈ C.cands k r s
-      · have hok := List.all_eq_true.mp hall c hcand
-        simp only [stepOk, hc, Bool.not_true, Bool.false_or, hne, decide_false] at hok
+      · obtain ⟨g, hg, hcg⟩ := Regex.groups_mem (ks := r.firsts.eraseDups) hcand
+        have hok := List.all_eq_true.mp hall g hg
+        obtain ⟨y, cs, hcs⟩ : ∃ y cs, g.2 = y :: cs := by
+          cases h : g.2 with
+          | nil => simp [h] at hcg
+          | cons y cs => exact ⟨y, cs, rfl⟩
+        have hd : r.deriv c = r.deriv y :=
+          Regex.deriv_group hg hcg (by rw [hcs]; exact List.mem_cons_self ..)
+        simp only [hcs, groupOk, ← hd, hne, decide_false, Bool.false_or] at hok
+        have hok := List.all_eq_true.mp hok c (hcs ▸ hcg)
+        simp only [stepOk, hc, Bool.not_true, Bool.false_or] at hok
         split at hok
-        · rename_i s' out hsub
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
-          exact ⟨s', by rw [hsub, hok.1], hok.2⟩
-        · contradiction
+        · rename_i hpl
+          simp only [isPlain, hasChar_eq, Bool.and_eq_true, Bool.not_eq_true',
+            List.contains_eq_mem, decide_eq_false_iff_not, List.mem_append, not_or,
+            Bool.or_eq_true, Nat.blt_eq] at hpl
+          obtain ⟨hctx, ⟨hs, hk⟩, hhi⟩ := hpl
+          obtain ⟨happ, hread⟩ := Codec.uniform k hk hhi
+          refine ⟨C.after s, ?_, C.mem_statesOf (by simpa using hok)⟩
+          rw [happ, hread]
+          simp only [subRun, C.plain hctx hc hs, List.reverse_cons, List.reverse_nil,
+            List.nil_append]
+        · split at hok
+          · rename_i s' out hsub
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
+            exact ⟨s', by rw [hsub, hok.1], C.mem_statesOf hok.2⟩
+          · contradiction
       · have hcand' := hcand
+        have ment : ∀ {x}, x ∉ r.firsts.eraseDups.flatMap CClass.chars →
+            ∀ k ∈ r.firsts, x ∉ k.chars := fun h k hk hxk =>
+          h (List.mem_flatMap.mpr ⟨k, List.mem_eraseDups.mpr hk, hxk⟩)
         simp only [cands, List.mem_append, not_or] at hcand
         obtain ⟨⟨hm, hs⟩, hk⟩ := hcand
+        replace hm := ment hm
         -- A plain character, standing for `y`.
         have plainStep : ∀ y, y ∉ C.cands k r s → C.plainOk P r s (some y) = true →
             k.apply c = [c] → k.read c = [c] →
             ∃ s', C.subRun s (k.apply c) = some (s', (k.read c).reverse) ∧ (r.deriv c, s') ∈ P := by
           intro y hyn hpl happ hread
           simp only [cands, List.mem_append, not_or] at hyn
-          have hdu : r.deriv c = r.deriv y := Regex.deriv_uniform r hm hyn.1.1
+          have hdu : r.deriv c = r.deriv y := Regex.deriv_uniform hm (ment hyn.1.1)
           simp only [plainOk, ← hdu, hne, decide_false, Bool.false_or, Bool.and_eq_true,
-            decide_eq_true_eq] at hpl
+            C.memP_iff] at hpl
           refine ⟨C.after s, ?_, hpl.2⟩
           rw [happ, hread]
           simp only [subRun, C.plain hpl.1 hc hs, List.reverse_cons, List.reverse_nil,
@@ -533,11 +607,11 @@ theorem explore_sound {k : Codec} {post : List Char} {P : List (Regex × C.S)}
             · rename_i y hy
               have hyn := (freshN_spec hy).1
               simp only [cands, List.mem_append, not_or] at hyn
-              have hdu : r.deriv c = r.deriv y := Regex.deriv_uniform r hm hyn.1.1
+              have hdu : r.deriv c = r.deriv y := Regex.deriv_uniform hm (ment hyn.1.1)
               simp only [← hdu, hne, decide_false, Bool.false_or] at hN
               split at hN
               · rename_i s' hus
-                simp only [decide_eq_true_eq] at hN
+                rw [C.memP_iff] at hN
                 cases hes : k.escOf with
                 | none => simp [hes] at hus
                 | some e =>
@@ -572,7 +646,7 @@ theorem branchCheck_sound {b : Branch} {s0 : C.S} {E : List C.S}
     · rename_i hc
       simp only [Option.some.injEq] at h
       subst h
-      obtain ⟨e, he, hrun⟩ := explore_sound hc.2 v b.cond s1 hc.1 hv hacc
+      obtain ⟨e, he, hrun⟩ := explore_sound hc.2 v b.cond s1 (C.memP_iff.mp hc.1) hv hacc
       refine ⟨e, he, ?_⟩
       unfold Branch.encode
       rw [List.append_assoc, subRun_append, hpre]

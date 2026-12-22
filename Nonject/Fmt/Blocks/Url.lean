@@ -451,7 +451,7 @@ def refPathParams : Desc :=
 /-- A percent-encoding table: the ASCII characters not in `safe` as `%XX` (uppercase),
 except those `extra` writes otherwise. -/
 def pctTable (safe : List Char) (extra : List (Char × List Char) := []) : Table :=
-  ⟨extra ++ ((ascii.filter fun c => !safe.contains c && !(extra.any (·.1 == c))).map fun c =>
+  ⟨extra ++ ((ascii.filter fun c => !hasChar safe c && !(extra.any (·.1 == c))).map fun c =>
       (c, pctByte c.toNat)), []⟩
 
 def alnum : List Char := asciiLetters ++ digitChars

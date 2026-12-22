@@ -238,7 +238,7 @@ theorem run_quotes {s : command.lexer.State}
   obtain ⟨toks, q, acc, buf, stk⟩ := s
   have hq : q < command.states.size := by
     refine Decidable.byContradiction fun hn => ?_
-    simp [Desc.st, Array.getElem?_eq_none (Nat.le_of_not_lt hn), Desc.dead] at h
+    simp [Desc.st_eq, Array.getElem?_eq_none (Nat.le_of_not_lt hn), Desc.dead] at h
   have hb := quotesBack_of_name q hq h
   unfold quotesBack at hb
   split at hb
