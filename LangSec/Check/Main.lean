@@ -2,12 +2,13 @@ import Lean
 import LangSec
 import LangSec.Check.Axioms
 import LangSec.Check.Eval
+import LangSec.Check.Kernel
 
 /-!
 # `lake exe check`
 
 ```
-lake exe check [--json] Module...
+lake exe check [--json] [--kernel] Module...
 ```
 
 Finds every declaration of type `LangSec.Fmt.SiteSpec` defined in the given modules
@@ -23,6 +24,12 @@ Finds every declaration of type `LangSec.Fmt.SiteSpec` defined in the given modu
 
 The verdict is computed by running `SiteSpec.verdict`, the same function the
 soundness theorem is about.
+
+With `--kernel`, every proved site is also checked by the Lean kernel
+(`Check.kernelCheck`): the kernel evaluates `s.verdict.isProved` itself and accepts
+the theorem `s.Sound`, so the verdict no longer rests on the compiled code. A site
+the kernel does not confirm is reported as not proved. This takes from under a
+second to some ten seconds per site, and a few GB of memory for the larger blocks.
 
 Exit code: 0 if every site is proved, 1 otherwise, 2 on a usage error.
 -/
@@ -137,14 +144,36 @@ def reportFmt (decl : Name) (s : Fmt.SiteSpec) (forbidden : Array Name) : Report
 def reportOf (env : Environment) (decl : Name) (forbidden : Array Name) : Except String Report :=
   (evalAs1 Fmt.SiteSpec env decl).map fun spec => reportFmt decl spec forbidden
 
+/-- Adds the kernel's check of `r.decl.Sound` to the report of a proved site. -/
+def withKernel (env : Environment) (r : Report) : IO Report := do
+  match ← kernelCheck env r.decl with
+  | .ok ms =>
+    return { r with
+      details := r.details ++ [s!"kernel: {r.decl}.Sound checked ({ms} ms)"]
+      fields := r.fields ++ [("kernel", Json.str "checked"), ("kernelMs", Json.num ms)] }
+  | .error e =>
+    let first := (e.splitOn "\n").headD e
+    let reason := s!"the kernel did not confirm the verdict ({first}): the compiled code \
+      and the definitions differ (implemented_by, extern), or the kernel hit a limit"
+    return { r with
+      status := "not-proved"
+      details := [reason]
+      fields := [("reason", Json.str reason), ("kernel", Json.str "failed"),
+        ("kernelError", Json.str e)] }
+
 def usage : String :=
-  "usage: lake exe check [--json] Module...\n" ++
+  "usage: lake exe check [--json] [--kernel] Module...\n" ++
   "Checks every site specification (LangSec.Fmt.SiteSpec) defined in the given\n" ++
-  "(built) modules."
+  "(built) modules. --kernel: also check each proved site in the Lean kernel."
 
 def run (args : List String) : IO UInt32 := do
   let json := args.contains "--json"
-  let mods := (args.filter (· != "--json")).map String.toName
+  let kernel := args.contains "--kernel"
+  let flags := ["--json", "--kernel"]
+  if let some a := args.find? fun a => a.startsWith "-" && !flags.contains a then
+    IO.eprintln s!"check: unknown option {a}\n{usage}"
+    return 2
+  let mods := (args.filter (!flags.contains ·)).map String.toName
   if mods.isEmpty then
     IO.eprintln usage
     return 2
@@ -164,7 +193,9 @@ def run (args : List String) : IO UInt32 := do
   for decl in decls do
     let forbidden ← forbiddenAxioms env decl
     match reportOf env decl forbidden with
-    | .ok r => reports := reports.push r
+    | .ok r =>
+      let r ← if kernel && r.proved then withKernel env r else pure r
+      reports := reports.push r
     | .error e =>
       reports := reports.push
         { decl, name := decl.toString, dialect := "", status := "not-proved",

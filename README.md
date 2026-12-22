@@ -89,6 +89,7 @@ def countFiles : Fmt.SiteSpec where
 ```sh
 lake build MyModel
 lake exe check MyModel          # or: lake exe check --json MyModel
+lake exe check --kernel MyModel # the kernel also checks every proved site
 ```
 
 Each site is reported as `PROVED`, `COUNTEREXAMPLE` (with the value, the text, and
@@ -104,8 +105,10 @@ lake exe check LangSec.Examples.AdHoc   # ls | wc -l, vls, CSV with join/split, 
 ```
 
 The checker computes the verdict by running `SiteSpec.verdict` as compiled code;
-`SiteSpec.verdict_sound` is the theorem about that function. To have the Lean kernel
-check a verdict instead of trusting the compiled code, state it as a theorem:
+`SiteSpec.verdict_sound` is the theorem about that function. With `--kernel` the Lean
+kernel evaluates the verdict of every proved site as well, and accepts the theorem
+`s.Sound` (it is not saved); a site the kernel does not confirm is reported as not
+proved. To keep the theorem, state it in a module:
 
 ```lean
 theorem findCustomer_sound : findCustomer.Sound :=

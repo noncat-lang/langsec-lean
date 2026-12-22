@@ -88,4 +88,46 @@ assert r["dialect"] == "sh -c command line", r
 assert "sorryAx" in r["axioms"], r
 PY
 
+# --kernel: proved sites are confirmed by the kernel.
+out=$(lake exe check --json --kernel LangSec.Examples.AdHoc || true)
+python3 - "$out" <<'PY'
+import json, sys
+reports = json.loads(sys.argv[1])
+proved = [r for r in reports if r["status"] == "proved"]
+assert len(proved) == 10, [r["decl"] for r in proved]
+for r in reports:
+    assert (r.get("kernel") == "checked") == (r["status"] == "proved"), r
+PY
+
+# A guard whose compiled code (implemented_by) is not its definition: proved
+# without --kernel, not confirmed with it.
+lake build CheckFixtures.KernelMismatch >/dev/null
+out=$(lake exe check --json CheckFixtures.KernelMismatch || true)
+python3 - "$out" <<'PY'
+import json, sys
+[r] = json.loads(sys.argv[1])
+assert r["status"] == "proved" and "kernel" not in r, r
+PY
+if lake exe check --kernel CheckFixtures.KernelMismatch >/dev/null; then
+  echo "FAIL check --kernel: exit code 0 for a site the kernel does not confirm"
+  exit 1
+fi
+out=$(lake exe check --json --kernel CheckFixtures.KernelMismatch || true)
+python3 - "$out" <<'PY'
+import json, sys
+[r] = json.loads(sys.argv[1])
+assert r["status"] == "not-proved" and r["kernel"] == "failed", r
+assert r["reason"].startswith("the kernel did not confirm the verdict"), r
+PY
+
+# An unknown option is a usage error.
+set +e
+lake exe check --kernal LangSec.Examples.AdHoc >/dev/null 2>&1
+code=$?
+set -e
+if [ "$code" != 2 ]; then
+  echo "FAIL check: unknown option gave exit code $code, expected 2"
+  exit 1
+fi
+
 echo "check: all tests passed"
